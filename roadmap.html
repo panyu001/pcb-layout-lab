@@ -696,10 +696,10 @@ const PHASES = [
         accept: "每个示例算法都能输出合法提案并生成对比指标。"
       },
       {
-        id: "t30", title: "实验记录与 A/B 对比：指标、参数、结果快照", status: "todo", priority: "P1",
+        id: "t30", title: "实验记录与 A/B 对比：指标、参数、结果快照", status: "doing", priority: "P1",
         desc: "记录每次算法运行的输入快照、参数、输出与指标，支持多次实验并排比较。",
-        detail: "保存到本地 experiments/ 目录；界面可查看历史实验并选择两个结果对比。",
-        files: "新模块 experiment_store.py · main.py",
+        detail: "已实现 storage.py（SQLite 索引 + JSON 快照，保存 PCB/提案/约束/指标/评分/预览图）与界面版本历史（保存、加载回放、对比上一版）；并排布局对比与自动记录每次算法运行待做。",
+        files: "storage.py · main.py",
         accept: "能回放历史实验，并排显示两次实验的指标与布局差异。"
       },
       {
@@ -810,8 +810,8 @@ const PHASES = [
       {
         id: "t44", title: "步骤 6：走线长度 / 交叉 / 拥塞代理评估", status: "done", priority: "P0",
         desc: "在真正布线前，用飞线/网格拥塞代理评估布局质量，指导优化方向。",
-        detail: "已实现 metrics.py：HPWL（全网络/信号网络）、MST 线长、飞线交叉、重叠面积、移动距离、约束违反与综合代价；layout_lab 输出原始 vs 提案对比报告。",
-        files: "metrics.py · layout_lab.py",
+        detail: "已实现 metrics.py（HPWL/MST/飞线交叉/重叠/移动/约束违反/综合代价）与 routing_preview.py（快速 45° 模拟走线、过孔、网格拥塞热力图）；layout_lab 与界面评分已接入。",
+        files: "metrics.py · routing_preview.py · layout_lab.py",
         accept: "每个提案输出指标 JSON 与可视化热力图/飞线图。"
       },
       {
@@ -838,8 +838,8 @@ const PHASES = [
       {
         id: "t47", title: "布局指标面板：HPWL、总线长、交叉、重叠、移动距离、约束违反", status: "doing", priority: "P0",
         desc: "为原始布局与每个提案计算统一指标，形成可比较的分数。",
-        detail: "CLI 评估报告已输出全部指标并对比原始/提案；界面指标面板尚未实现（进行中）。",
-        files: "metrics.py · layout_lab.py · main.py",
+        detail: "已实现 scoring.py 六维评分并接入模拟走线（完成率/过孔/拥塞）、layout_lab 报告与界面评分栏；完整指标明细面板与图表待做。",
+        files: "scoring.py · routing_preview.py · metrics.py · layout_lab.py · main.py",
         accept: "指标面板显示原始 vs 提案的对比，数值与图形一致。"
       },
       {

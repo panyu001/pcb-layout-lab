@@ -27,7 +27,11 @@ from middleware import export_project
 from pcb_model import PcbBoard, net_color
 from pcb_render import BG, RenderOptions, Viewport, fit_viewport, render_board
 from constraints import LayoutConstraints, default_constraints, load_constraints
+from metrics import compute_metrics
 from proposal import Proposal, draw_proposal_overlay, validate_proposal
+from routing_preview import simulate_routing
+from scoring import score_layout
+from storage import VersionStore
 from schematic_grouping import (
     ComponentGroup,
     ProjectInfo,
@@ -61,6 +65,11 @@ class PcbViewerApp:
         self.constraints_override: LayoutConstraints | None = None
         self.constraints_board_uuid = ""
         self.constraints_source = "默认（自动锁定连接器）"
+        self.version_store = VersionStore()
+        self.version_records = []
+        self.current_score: dict | None = None
+        self.current_display_png: bytes | None = None
+        self.simulated_routing = None
         self.cli: EasyEDACli | None = None
         self.refresh_task: asyncio.Task | None = None
         self.last_cursor: tuple[float, float] | None = None
@@ -185,6 +194,8 @@ class PcbViewerApp:
         self.chk_designators = ft.Checkbox(label="元件位号", value=True, on_change=self._on_option_change)
         self.chk_net_names = ft.Checkbox(label="网络名", value=False, on_change=self._on_option_change)
         self.chk_grid = ft.Checkbox(label="网格", value=True, on_change=self._on_option_change)
+        self.chk_sim_routing = ft.Checkbox(label="模拟走线", value=False, on_change=self._on_option_change)
+        self.chk_congestion = ft.Checkbox(label="拥塞热力图", value=False, on_change=self._on_option_change)
         self.chk_auto_refresh = ft.Checkbox(label="自动刷新(3s)", value=False, on_change=self._on_auto_refresh)
         self.net_filter = ft.Dropdown(
             label="高亮网络",
@@ -192,6 +203,21 @@ class PcbViewerApp:
             color="#E6F4FA",
             options=[ft.DropdownOption(key="", text="全部网络")],
             on_select=self._on_net_filter,
+        )
+        self.side_selector = ft.Dropdown(
+            label="显示面",
+            value="all",
+            color="#E6F4FA",
+            dense=True,
+            options=[
+                ft.DropdownOption(key="all", text="全部层"),
+                ft.DropdownOption(key="front", text="正面 / 顶层"),
+                ft.DropdownOption(key="back", text="反面 / 底层"),
+            ],
+            on_select=self._on_side_change,
+        )
+        self.chk_mirror_back = ft.Checkbox(
+            label="反面镜像(翻板)", value=False, on_change=self._on_option_change,
         )
         self.btn_fit = ft.OutlinedButton("适应窗口", on_click=lambda e: self._fit_and_redraw())
         self.btn_zoom_in = ft.IconButton(icon=ft.Icons.ZOOM_IN, tooltip="放大", on_click=lambda e: self._zoom(1.25))
@@ -209,6 +235,18 @@ class PcbViewerApp:
         self.tab_nets = ft.TextButton("网络", on_click=lambda e: self._switch_list("nets"))
         self.tab_groups = ft.TextButton("分组", on_click=lambda e: self._switch_list("groups"))
         self.log_text = ft.Text("", size=10, color="#7E93A8", selectable=True, font_family="Consolas")
+        # 版本历史与评分
+        self.version_note = ft.TextField(
+            label="版本备注（可选）", color="#E6F4FA", dense=True,
+        )
+        self.btn_save_version = ft.Button(
+            "保存当前版本", icon=ft.Icons.BOOKMARK_ADD, on_click=self._on_save_version,
+        )
+        self.btn_refresh_versions = ft.TextButton("刷新历史", on_click=self._on_refresh_versions)
+        self.version_list = ft.Column(scroll=ft.ScrollMode.ADAPTIVE, spacing=2)
+        self.version_container = ft.Container(self.version_list, height=160, padding=4)
+        self.version_info = ft.Text("版本：--", size=11, color="#8FA4B8", selectable=True)
+        self.score_text = ft.Text("评分：--", size=11, color="#8FA4B8", selectable=True)
 
         left = ft.Container(
             width=370,
@@ -248,9 +286,11 @@ class PcbViewerApp:
                             controls=[
                                 self.chk_components, self.chk_pads, self.chk_tracks,
                                 self.chk_ratsnest, self.chk_designators, self.chk_net_names,
-                                self.chk_grid, self.chk_auto_refresh,
+                                self.chk_grid, self.chk_sim_routing, self.chk_congestion,
+                                self.chk_auto_refresh,
                             ],
                         ),
+                        ft.Row([self.side_selector, self.chk_mirror_back], spacing=8),
                         self.net_filter,
                         ft.Row([self.btn_fit, self.btn_zoom_out, self.btn_zoom_in, self.zoom_text],
                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
@@ -259,6 +299,13 @@ class PcbViewerApp:
                         self.search,
                         ft.Row([self.tab_components, self.tab_nets, self.tab_groups], spacing=4),
                         self.list_container,
+                    ]),
+                    self._card("5. 版本历史与评分", [
+                        self.score_text,
+                        self.version_note,
+                        ft.Row([self.btn_save_version, self.btn_refresh_versions], spacing=8, wrap=True),
+                        self.version_container,
+                        self.version_info,
                     ]),
                     self._card("日志", [self.log_text]),
                 ],
@@ -358,6 +405,15 @@ class PcbViewerApp:
         self.options.show_designators = self.chk_designators.value
         self.options.show_net_names = self.chk_net_names.value
         self.options.show_grid = self.chk_grid.value
+        self.options.view_side = self.side_selector.value or "all"
+        self.options.mirror_back = bool(self.chk_mirror_back.value)
+        self.options.show_simulated_routing = bool(self.chk_sim_routing.value)
+        self.options.show_congestion = bool(self.chk_congestion.value)
+        self._redraw()
+
+    def _on_side_change(self, e):
+        self.options.view_side = self.side_selector.value or "all"
+        self.options.mirror_back = bool(self.chk_mirror_back.value)
         self._redraw()
 
     @staticmethod
@@ -405,6 +461,7 @@ class PcbViewerApp:
             self.constraints_source = "默认（自动锁定连接器）"
             self._log("已切换 PCB，约束恢复为默认规则")
         self.board = board
+        self.simulated_routing = None
         self._refresh_constraints_text()
         self.options.selected_component = ""
         self.options.highlight_net = ""
@@ -435,6 +492,8 @@ class PcbViewerApp:
         self._build_lists()
         self.fit_viewport()
         self._redraw()
+        self._update_score_display()
+        self._refresh_version_list()
         if message:
             self._log(message)
         self.last_read_time = datetime.now().strftime("%H:%M:%S")
@@ -448,6 +507,7 @@ class PcbViewerApp:
         self._update_display_header()
         self._build_lists()
         self._redraw()
+        self._update_score_display()
         self.last_read_time = datetime.now().strftime("%H:%M:%S")
         self._set_status(
             f"最后读取 {self.last_read_time} · {len(board.components)} 元件 · {board.source}",
@@ -555,6 +615,8 @@ class PcbViewerApp:
         self.btn_load_constraints.visible = not is_sch
         self.btn_save_constraints.visible = not is_sch
         self.constraints_text.visible = not is_sch
+        self.side_selector.visible = not is_sch
+        self.chk_mirror_back.visible = not is_sch
         self.schematic_canvas.visible = is_sch
         self.canvas_host.content = self.schematic_canvas if is_sch else self.canvas
         self.footer_hint.value = (
@@ -567,6 +629,7 @@ class PcbViewerApp:
         for c in (self.pcb_selector, self.schematic_page_selector, self.btn_refresh_schematic,
                   self.btn_preview, self.btn_clear_preview,
                   self.btn_load_constraints, self.btn_save_constraints, self.constraints_text,
+                  self.side_selector, self.chk_mirror_back,
                   self.canvas_host, self.footer_hint, self.display_title, self.display_info):
             self._safe_update(c)
 
@@ -684,6 +747,7 @@ class PcbViewerApp:
             self.constraints_source = files[0].name
             self._refresh_constraints_text()
             validation = self._revalidate_preview()
+            self._update_score_display()
             if validation is not None:
                 self._redraw()
                 status = "校验通过" if validation.ok else f"校验未通过（{len(validation.issues)} 项问题）"
@@ -721,6 +785,197 @@ class PcbViewerApp:
             self._log(f"保存约束失败：{exc}")
             self._set_status(f"保存约束失败：{exc}", "#FF6B6B")
 
+    def _update_score_display(self):
+        if self.board is None:
+            self.score_text.value = "评分：--"
+            self._safe_update(self.score_text)
+            return
+        try:
+            constraints = self._current_constraints()
+            prop = self.proposal_preview or Proposal()
+            validation = validate_proposal(self.board, prop, constraints)
+            metrics = compute_metrics(self.board, prop, constraints, validation=validation)
+            self.simulated_routing = simulate_routing(self.board, prop, constraints)
+            route_summary = self.simulated_routing.summary()
+            score = score_layout(
+                self.board, prop, constraints, metrics=metrics, validation=validation,
+                route_summary=route_summary,
+            )
+            self.current_score = score
+            sub = score["subscores"]
+            self.score_text.value = (
+                f"评分：{score['total_score']:.2f}（{score['grade']}） · "
+                f"硬性校验：{'通过' if score['hard_pass'] else '未通过'}\n"
+                f"合法 {sub['legality']:.0f} · 可布 {sub['routability']:.0f} · "
+                f"线长 {sub['wirelength']:.0f} · 交叉 {sub['crossing_via']:.0f} · "
+                f"约束 {sub['constraints']:.0f} · 制造 {sub['manufacturability']:.0f}\n"
+                f"模拟走线：完成 {route_summary['completion_rate'] * 100:.0f}% · "
+                f"过孔 {route_summary['via_count']} · 拥塞 {route_summary['congestion']:.2f}"
+            )
+        except Exception as exc:  # noqa: BLE001
+            self.current_score = None
+            self.score_text.value = f"评分失败：{exc}"
+        self._safe_update(self.score_text)
+
+    def _refresh_version_list(self):
+        try:
+            board_uuid = self.board.uuid if self.board else ""
+            records = self.version_store.list_versions(board_uuid or None, limit=50)
+            self.version_records = records
+            self.version_list.controls.clear()
+            if not records:
+                self.version_list.controls.append(
+                    ft.Text("暂无历史版本，点击「保存当前版本」创建。", size=11, color="#8FA4B8")
+                )
+            else:
+                for rec in records:
+                    score = rec.score.get("total_score")
+                    score_txt = f"{score:.1f}分" if isinstance(score, (int, float)) else "-"
+                    label = (
+                        f"#{rec.id} {rec.created_at[5:16].replace('T', ' ')} "
+                        f"[{rec.kind}] {rec.algorithm or '-'} {score_txt}"
+                    )
+                    if rec.note.strip():
+                        label += f" · {rec.note.strip()}"
+                    self.version_list.controls.append(
+                        ft.Container(
+                            padding=ft.Padding(left=6, top=3, right=6, bottom=3),
+                            border_radius=4,
+                            bgcolor="#16212D",
+                            content=ft.Column(
+                                spacing=0,
+                                controls=[
+                                    ft.Text(label, size=10.5, color="#DCE8F2", selectable=True),
+                                    ft.Row(
+                                        spacing=2,
+                                        controls=[
+                                            ft.TextButton(
+                                                "加载",
+                                                on_click=lambda e, vid=rec.id: self.page.run_task(
+                                                    self._load_version_preview, vid
+                                                ),
+                                            ),
+                                            ft.TextButton(
+                                                "对比上一版",
+                                                on_click=lambda e, vid=rec.id: self.page.run_task(
+                                                    self._diff_version, vid
+                                                ),
+                                            ),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                        )
+                    )
+            self._safe_update(self.version_list)
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"读取版本历史失败：{exc}")
+
+    async def _on_refresh_versions(self, e):
+        self._refresh_version_list()
+        self._set_status("版本历史已刷新", "#8FA4B8")
+
+    async def _on_save_version(self, e):
+        if self.board is None:
+            self._set_status("请先加载 PCB 数据，再保存版本", "#FFA94D")
+            return
+        try:
+            self._update_score_display()
+            constraints = self._current_constraints()
+            proposal = self.proposal_preview
+            score = self.current_score or score_layout(self.board, proposal, constraints)
+            metrics = score.get("raw_metrics") or compute_metrics(
+                self.board, proposal, constraints
+            )
+            parent_id = self.version_records[0].id if self.version_records else None
+            record = await asyncio.to_thread(
+                self.version_store.save_version,
+                self.board,
+                proposal,
+                constraints,
+                metrics,
+                score,
+                "manual",
+                proposal.algorithm if proposal else "",
+                {},
+                self.version_note.value or "",
+                [],
+                parent_id,
+                self.current_display_png,
+            )
+            self.version_note.value = ""
+            self._safe_update(self.version_note)
+            self.version_info.value = (
+                f"已保存版本 #{record.id}：评分 {score.get('total_score', '-')}，"
+                f"移动 {len(proposal.moves) if proposal else 0} 个器件"
+            )
+            self._safe_update(self.version_info)
+            self._refresh_version_list()
+            self._log(f"已保存版本 #{record.id}（{record.board_name}）")
+            self._set_status(f"已保存版本 #{record.id}", "#69DB7C")
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"保存版本失败：{exc}")
+            self._set_status(f"保存版本失败：{exc}", "#FF6B6B")
+
+    async def _load_version_preview(self, version_id: int):
+        try:
+            item = await asyncio.to_thread(self.version_store.load_version, version_id)
+            record = item["record"]
+            board = item["board"]
+            self._load_board(board, f"已加载历史版本 #{version_id}")
+            self.constraints_override = item["constraints"]
+            self.constraints_board_uuid = board.uuid or ""
+            self.constraints_source = f"版本 #{version_id}"
+            self._refresh_constraints_text()
+            self.proposal_preview = item["proposal"]
+            self.proposal_name = f"版本 #{version_id}"
+            self.proposal_invalid = set()
+            validation = self._revalidate_preview()
+            self.btn_clear_preview.visible = (
+                self.proposal_preview is not None and bool(self.proposal_preview.moves)
+            )
+            self._safe_update(self.btn_clear_preview)
+            self._update_score_display()
+            self._redraw()
+            score = item["score"].get("total_score", "-")
+            self.version_info.value = (
+                f"已加载版本 #{version_id}：{record.note or record.algorithm or record.kind}，"
+                f"评分 {score}"
+            )
+            self._safe_update(self.version_info)
+            if validation is not None:
+                self._set_status(
+                    f"版本 #{version_id} 预览：{'校验通过' if validation.ok else f'校验未通过({len(validation.issues)})'}",
+                    "#69DB7C" if validation.ok else "#FFA94D",
+                )
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"加载历史版本失败：{exc}")
+            self._set_status(f"加载历史版本失败：{exc}", "#FF6B6B")
+
+    async def _diff_version(self, version_id: int):
+        try:
+            older = [r for r in self.version_records if r.id < version_id]
+            if not older:
+                self._set_status("该版本没有更早版本可对比", "#FFA94D")
+                return
+            prev = max(older, key=lambda r: r.id)
+            diff = await asyncio.to_thread(self.version_store.diff_versions, prev.id, version_id)
+            delta = diff.get("metrics_delta") or {}
+            summary = (
+                f"对比 #{prev.id} → #{version_id}：移动 {diff.get('changed_count', 0)} 个器件，"
+                f"新增 {len(diff.get('added_designators', []))}，删除 {len(diff.get('removed_designators', []))}；"
+                f"评分变化 {diff.get('score_delta', 0):+.2f}，"
+                f"HPWL {delta.get('hpwl_signal_mm', 0):+.2f} mm，"
+                f"交叉 {delta.get('crossings_signal', 0):+.0f}"
+            )
+            self.version_info.value = summary
+            self._safe_update(self.version_info)
+            self._log(summary)
+            self._set_status(f"版本对比 #{prev.id} → #{version_id}", "#8FA4B8")
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"版本对比失败：{exc}")
+            self._set_status(f"版本对比失败：{exc}", "#FF6B6B")
+
     async def _on_pick_proposal(self, e):
         if self.board is None:
             self._set_status("请先加载 PCB 数据，再预览布局提案", "#FFA94D")
@@ -750,6 +1005,7 @@ class PcbViewerApp:
             self.proposal_name = files[0].name
             self.btn_clear_preview.visible = True
             self._safe_update(self.btn_clear_preview)
+            self._update_score_display()
             self._redraw()
             status = "校验通过" if validation.ok else f"校验未通过（{len(validation.issues)} 项问题）"
             self._log(
@@ -766,6 +1022,7 @@ class PcbViewerApp:
         self.proposal_name = ""
         self.btn_clear_preview.visible = False
         self._safe_update(self.btn_clear_preview)
+        self._update_score_display()
         self._redraw()
         self._log("已清除提案预览")
         self._set_status("已清除提案预览", "#8FA4B8")
@@ -944,15 +1201,35 @@ class PcbViewerApp:
     def _redraw(self):
         if self.board is None:
             return
+        if (self.options.show_simulated_routing or self.options.show_congestion) and self.simulated_routing is None:
+            try:
+                self.simulated_routing = simulate_routing(
+                    self.board, self.proposal_preview or Proposal(), self._current_constraints()
+                )
+            except Exception as exc:  # noqa: BLE001
+                self._log(f"模拟走线失败：{exc}")
+        routing = (
+            self.simulated_routing
+            if (self.options.show_simulated_routing or self.options.show_congestion)
+            else None
+        )
         self.render_result = render_board(
-            self.board, self.canvas_w, self.canvas_h, self.viewport, self.options,
+            self.board, self.canvas_w, self.canvas_h, self.viewport, self.options, routing=routing,
         )
         png = self.render_result.png
+        side = self.options.view_side or "all"
+        mirror_cx = None
+        if side == "back" and self.options.mirror_back:
+            bx0, _, bx1, _ = self.board.bounds()
+            mirror_cx = (bx0 + bx1) / 2
         if self.proposal_preview is not None and self.proposal_preview.moves:
             png = draw_proposal_overlay(
                 png, self.board, self.proposal_preview, self.viewport,
                 invalid_designators=self.proposal_invalid,
+                mirror_center_x=mirror_cx,
+                view_side=side,
             )
+        self.current_display_png = png
         self.image.src = png
         self.image.width = self.canvas_w
         self.image.height = self.canvas_h

@@ -14,6 +14,68 @@ from typing import Iterable
 MIL_TO_MM = 0.0254
 PX_TO_MM = 0.254  # EasyEDA 标准版：1 画布单位 = 10 mil = 0.254 mm
 
+_TOP_LAYER_IDS = {"1", "top", "toplayer", "t", "82"}
+_BOTTOM_LAYER_IDS = {"2", "bottom", "bottomlayer", "b", "85"}
+_MULTI_LAYER_IDS = {"11", "12", "multi", "multilayer", "through", "throughhole"}
+
+
+def normalize_side(side: str | None) -> str:
+    """把视图面参数统一为 all / front / back。"""
+    value = str(side or "all").strip().lower()
+    if value in ("front", "top", "正面", "顶层"):
+        return "front"
+    if value in ("back", "bottom", "反面", "底层"):
+        return "back"
+    return "all"
+
+
+def layer_side(layer: int | str) -> str:
+    """返回层的语义：top / bottom / multi / inner / unknown。
+
+    兼容嘉立创标准版与专业版的常见层 ID：
+    - 1 / TopLayer / 82 -> 顶层
+    - 2 / BottomLayer / 85 -> 底层
+    - 11 / 12 / MultiLayer -> 多层（通孔焊盘、过孔）
+    - 3..10 / Inner* -> 内层
+    """
+    text = str(layer).strip().lower()
+    if text in _TOP_LAYER_IDS:
+        return "top"
+    if text in _BOTTOM_LAYER_IDS:
+        return "bottom"
+    if text in _MULTI_LAYER_IDS:
+        return "multi"
+    if text.startswith("inner"):
+        return "inner"
+    try:
+        num = int(float(text))
+    except (TypeError, ValueError):
+        return "unknown"
+    if num == 1:
+        return "top"
+    if num == 2:
+        return "bottom"
+    if num in (11, 12):
+        return "multi"
+    if 3 <= num <= 10:
+        return "inner"
+    return "unknown"
+
+
+def is_bottom_layer(layer: int | str) -> bool:
+    return layer_side(layer) == "bottom"
+
+
+def layer_visible(layer: int | str, view_side: str = "all") -> bool:
+    """判断某层在 front / back / all 视图下是否可见。"""
+    side = normalize_side(view_side)
+    if side == "all":
+        return True
+    kind = layer_side(layer)
+    if kind == "multi":
+        return True
+    return kind == ("top" if side == "front" else "bottom")
+
 
 @dataclass
 class Pad:

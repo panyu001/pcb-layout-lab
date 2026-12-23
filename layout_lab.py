@@ -23,6 +23,7 @@ from layout_algorithms import list_algorithms, run_algorithm
 from metrics import compute_metrics, normalize_weights
 from middleware import board_from_dict, export_project, load_dataset
 from proposal import Proposal, validate_proposal
+from scoring import score_layout
 
 
 def _improvement(before: float, after: float) -> float:
@@ -45,6 +46,7 @@ def evaluate_dataset(
     params: dict[str, Any] | None = None,
     timeout: float = 120.0,
     weights: dict[str, Any] | None = None,
+    simulate: bool = False,
 ) -> tuple[Proposal, dict[str, Any]]:
     board = board_from_dict(dataset.get("pcb") or {})
     constraints = LayoutConstraints.from_dict(dataset.get("constraints"))
@@ -53,12 +55,31 @@ def evaluate_dataset(
     validation = validate_proposal(board, prop, constraints)
     base_metrics = compute_metrics(board, None, constraints, weights=weights)
     new_metrics = compute_metrics(board, prop, constraints, validation=validation, weights=weights)
+    base_validation = validate_proposal(board, Proposal(), constraints)
+    route_original = route_proposal = None
+    if simulate:
+        from routing_preview import simulate_routing
+
+        route_original = simulate_routing(board, Proposal(), constraints).summary()
+        route_proposal = simulate_routing(board, prop, constraints).summary()
+    score_original = score_layout(
+        board, None, constraints, metrics=base_metrics, validation=base_validation,
+        route_summary=route_original,
+    )
+    score_proposal = score_layout(
+        board, prop, constraints, metrics=new_metrics, validation=validation,
+        route_summary=route_proposal,
+    )
     report = {
         "board": {"name": board.name, "uuid": board.uuid},
         "algorithm": prop.algorithm or algorithm,
         "params": params or {},
         "weights": weights,
         "validation": validation.to_dict(),
+        "score_original": score_original,
+        "score_proposal": score_proposal,
+        "routing_original": route_original or {},
+        "routing_proposal": route_proposal or {},
         "issues_by_type": _issues_summary(validation.issues),
         "metrics_original": base_metrics,
         "metrics_proposal": new_metrics,
@@ -85,6 +106,7 @@ def compare_dataset(
     params: dict[str, Any] | None = None,
     timeout: float = 120.0,
     weights: dict[str, Any] | None = None,
+    simulate: bool = False,
 ) -> list[tuple[str, Proposal, dict[str, Any]]]:
     """依次运行多个算法，返回 (算法名, 提案, 报告) 列表。"""
     results: list[tuple[str, Proposal, dict[str, Any]]] = []
@@ -94,7 +116,7 @@ def compare_dataset(
             continue
         try:
             prop, report = evaluate_dataset(
-                dataset, algo, params=params, timeout=timeout, weights=weights
+                dataset, algo, params=params, timeout=timeout, weights=weights, simulate=simulate
             )
             results.append((algo, prop, report))
         except Exception as exc:  # noqa: BLE001
@@ -147,6 +169,20 @@ def format_report(report: dict[str, Any]) -> str:
         f"  移动元件：{m1['moved_count']} 个，累计位移 {m1['moved_distance_mm']:.2f} mm",
         f"  综合代价：{m0['weighted_cost']:.2f} → {m1['weighted_cost']:.2f}（{imp['weighted_cost_pct']:+.2f}%）",
     ]
+    if report.get("score_original") and report.get("score_proposal"):
+        s0 = report["score_original"]
+        s1 = report["score_proposal"]
+        lines.append(
+            f"  布局评分：{s0['total_score']:.2f}（{s0['grade']}） → "
+            f"{s1['total_score']:.2f}（{s1['grade']}）"
+        )
+    rp = report.get("routing_proposal") or {}
+    if rp:
+        lines.append(
+            f"  模拟走线：完成 {rp.get('completion_rate', 0) * 100:.0f}% · "
+            f"总长 {rp.get('total_length_mm', 0):.1f} mm · 过孔 {rp.get('via_count', 0)} · "
+            f"拥塞 {rp.get('congestion', 0):.2f}"
+        )
     if v["issues"]:
         lines.append("")
         lines.append("主要问题：")
@@ -174,6 +210,7 @@ def main() -> None:
     parser.add_argument("--out", default="proposal.json", help="提案输出路径")
     parser.add_argument("--report", default="metrics.json", help="评估报告输出路径")
     parser.add_argument("--compare", action="store_true", help="运行多个算法并按综合代价排序")
+    parser.add_argument("--simulate-routing", action="store_true", help="使用快速模拟走线计算可布线性评分")
     parser.add_argument(
         "--algorithms", default="noop,greedy_swap,force_directed",
         help="--compare 时运行的算法列表，逗号分隔",
@@ -224,7 +261,8 @@ def main() -> None:
     if args.compare:
         os.makedirs(args.out_dir, exist_ok=True)
         results = compare_dataset(
-            dataset, args.algorithms.split(","), params=params, timeout=args.timeout, weights=weights
+            dataset, args.algorithms.split(","), params=params, timeout=args.timeout, weights=weights,
+            simulate=args.simulate_routing,
         )
         rows: list[dict[str, Any]] = []
         for name, prop, report in results:
@@ -263,7 +301,8 @@ def main() -> None:
 
     try:
         prop, report = evaluate_dataset(
-            dataset, args.algorithm, params=params, timeout=args.timeout, weights=weights
+            dataset, args.algorithm, params=params, timeout=args.timeout, weights=weights,
+            simulate=args.simulate_routing,
         )
     except Exception as exc:  # noqa: BLE001
         raise SystemExit(f"算法运行失败：{exc}")

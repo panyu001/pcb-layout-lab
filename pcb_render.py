@@ -7,10 +7,11 @@ from dataclasses import dataclass, field
 import io
 import math
 from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
-from pcb_model import PcbBoard, net_color, ratsnest_edges
+from pcb_model import PcbBoard, layer_side, layer_visible, net_color, normalize_side, ratsnest_edges
 
 BG = "#0B1016"
 BOARD_FILL = "#10261E"
@@ -36,6 +37,11 @@ class RenderOptions:
     show_grid: bool = True
     highlight_net: str = ""
     selected_component: str = ""
+    view_side: str = "all"          # all / front / back
+    mirror_back: bool = False       # 反面视图是否水平镜像（模拟翻板）
+    show_layer_legend: bool = True
+    show_simulated_routing: bool = False
+    show_congestion: bool = False
 
 
 @dataclass
@@ -165,12 +171,30 @@ def _grid_step(scale: float) -> float:
     return 100.0
 
 
+def _heat_color(ratio: float) -> str:
+    """拥塞热力图配色：深绿 -> 黄 -> 红，并与板底色混合。"""
+    ratio = max(0.0, min(1.0, ratio))
+    stops = [
+        (0.0, (16, 38, 30)),
+        (0.35, (42, 96, 58)),
+        (0.65, (170, 130, 40)),
+        (1.0, (200, 62, 62)),
+    ]
+    for (r0, c0), (r1, c1) in zip(stops, stops[1:]):
+        if ratio <= r1:
+            t = (ratio - r0) / max(1e-9, r1 - r0)
+            rgb = tuple(int(c0[i] + (c1[i] - c0[i]) * t) for i in range(3))
+            return "#%02X%02X%02X" % rgb
+    return "#C83E3E"
+
+
 def render_board(
     board: PcbBoard,
     width: int,
     height: int,
     viewport: Viewport,
     options: RenderOptions | None = None,
+    routing: Any | None = None,
 ) -> RenderResult:
     width = max(120, int(width))
     height = max(120, int(height))
@@ -178,7 +202,15 @@ def render_board(
     img = Image.new("RGB", (width, height), BG)
     draw = ImageDraw.Draw(img)
     sc = viewport.scale
-    to_s = viewport.to_screen
+    side = normalize_side(options.view_side)
+    mirror = side == "back" and options.mirror_back
+    bx0, _, bx1, _ = board.bounds()
+    mirror_cx = (bx0 + bx1) / 2
+
+    def to_s(x: float, y: float, w: int, h: int) -> tuple[float, float]:
+        if mirror:
+            x = 2 * mirror_cx - x
+        return viewport.to_screen(x, y, w, h)
 
     # 网格
     if options.show_grid:
@@ -219,19 +251,52 @@ def render_board(
                 fill=color, width=2 if net == hl else 1, dash=max(4, int(sc * 0.6)), gap=max(3, int(sc * 0.4)),
             )
 
+    # 拥塞热力图（模拟走线统计）
+    if routing is not None and options.show_congestion and getattr(routing, "grid", None):
+        max_count = max(1, int(getattr(routing, "max_cell_count", 1) or 1))
+        for cell in routing.grid:
+            ratio = min(1.0, float(cell.get("count", 0)) / max_count)
+            x0c, y0c = to_s(cell["x"], cell["y"], width, height)
+            x1c, y1c = to_s(cell["x"] + cell["w"], cell["y"] + cell["h"], width, height)
+            draw.rectangle(
+                (min(x0c, x1c), min(y0c, y1c), max(x0c, x1c), max(y0c, y1c)),
+                fill=_heat_color(ratio),
+            )
+
     # 已布线走线
     if options.show_tracks:
         for track in board.tracks:
+            if not layer_visible(track.layer, side):
+                continue
             pts = [to_s(x, y, width, height) for x, y in track.points]
             if len(pts) < 2:
                 continue
             lw = max(1, int(track.width * sc))
             color = net_color(track.net) if (not hl or track.net == hl) else _dim(net_color(track.net), 0.22)
-            if str(track.layer) in ("2", "BottomLayer"):
+            if layer_side(track.layer) == "bottom":
                 for a, b in zip(pts, pts[1:]):
                     _dashed_line(draw, a, b, color, width=lw, dash=9, gap=4)
             else:
                 draw.line(pts, fill=color, width=lw, joint="curve")
+
+    # 模拟走线（仅预览，不写回 EDA）
+    if routing is not None and options.show_simulated_routing:
+        for route in getattr(routing, "routes", []) or []:
+            if not layer_visible(route.layer, side):
+                continue
+            pts = [to_s(x, y, width, height) for x, y in route.points]
+            if len(pts) < 2:
+                continue
+            lw = max(2, int(route.width * sc * 1.2))
+            color = net_color(route.net) if (not hl or route.net == hl) else _dim(net_color(route.net), 0.35)
+            if layer_side(route.layer) == "bottom":
+                for a, b in zip(pts, pts[1:]):
+                    _dashed_line(draw, a, b, color, width=lw, dash=7, gap=3)
+            else:
+                draw.line(pts, fill=color, width=lw, joint="curve")
+        for vx, vy, _net in getattr(routing, "vias", []) or []:
+            sx, sy = to_s(vx, vy, width, height)
+            draw.ellipse((sx - 3, sy - 3, sx + 3, sy + 3), fill="#FFE066", outline="#0B1016")
 
     # 过孔
     if options.show_pads:
@@ -248,24 +313,30 @@ def render_board(
     label_font = _font(12, bold=True)
     if options.show_components:
         for comp in board.components:
+            if not layer_visible(comp.layer, side):
+                continue
             x0, y0, x1, y1 = comp.bbox
             p0 = to_s(x0, y0, width, height)
             p1 = to_s(x1, y1, width, height)
+            rx0, rx1 = sorted((p0[0], p1[0]))
+            ry0, ry1 = sorted((p0[1], p1[1]))
             selected = comp.designator == options.selected_component
-            edge = SELECTED if selected else (COMP_BOTTOM if str(comp.layer) in ("2", "BottomLayer") else COMP_EDGE)
+            edge = SELECTED if selected else (COMP_BOTTOM if layer_side(comp.layer) == "bottom" else COMP_EDGE)
             fill = "#2A3520" if selected else COMP_FILL
-            draw.rectangle((p0, p1), fill=fill, outline=edge, width=3 if selected else 1)
+            draw.rectangle((rx0, ry0, rx1, ry1), fill=fill, outline=edge, width=3 if selected else 1)
             for line in comp.silk:
                 pts = [to_s(x, y, width, height) for x, y in line]
                 if len(pts) >= 2:
                     draw.line(pts, fill=SILK, width=1)
-            hit_boxes.append((comp.designator, (p0[0], p0[1], p1[0], p1[1])))
+            hit_boxes.append((comp.designator, (rx0, ry0, rx1, ry1)))
 
     # 焊盘
     pad_boxes: list[tuple[str, tuple[float, float, float, float]]] = []
     if options.show_pads:
         pad_font = _font(8)
         for pad in board.pads:
+            if not layer_visible(pad.layer, side):
+                continue
             sx, sy = to_s(pad.x, pad.y, width, height)
             pw = max(2.0, pad.width * sc)
             ph = max(2.0, pad.height * sc)
@@ -286,13 +357,15 @@ def render_board(
     # 位号绘制在最上层，避免被焊盘遮挡
     if options.show_components and options.show_designators:
         for comp in board.components:
+            if not layer_visible(comp.layer, side):
+                continue
             x0, y0, x1, y1 = comp.bbox
             p0 = to_s(x0, y0, width, height)
             p1 = to_s(x1, y1, width, height)
             selected = comp.designator == options.selected_component
-            tx, ty = p0[0] + 2, p0[1] - 15
+            tx, ty = min(p0[0], p1[0]) + 2, min(p0[1], p1[1]) - 15
             if ty < 2:
-                ty = p0[1] + 2
+                ty = min(p0[1], p1[1]) + 2
             tw = int(draw.textlength(comp.designator, font=label_font)) + 6
             draw.rectangle((tx, ty, tx + tw, ty + 15), fill="#0B1016" if not selected else "#3A3410")
             draw.text((tx + 3, ty + 1), comp.designator, font=label_font,
@@ -324,6 +397,19 @@ def render_board(
             draw.rectangle((lx, ly + 2, lx + 10, ly + 11), fill=color)
             draw.text((lx + 16, ly), f"{net} ({counts.get(net, 0)})", font=legend_font, fill=color)
             ly += 18
+
+    # 右上角视图标签
+    if options.show_layer_legend:
+        view_label = {"all": "全部层", "front": "正面 / 顶层", "back": "反面 / 底层"}.get(side, "全部层")
+        if side == "back" and mirror:
+            view_label += "（镜像）"
+        if routing is not None and options.show_simulated_routing:
+            view_label += " · 模拟走线"
+        vf = _font(10)
+        vw = int(draw.textlength(view_label, font=vf)) + 12
+        vx = width - vw - 10
+        draw.rectangle((vx, 10, vx + vw, 30), fill="#101821", outline="#2A394B")
+        draw.text((vx + 6, 13), view_label, font=vf, fill="#8FA4B8")
 
     # 右下角比例尺
     scale_step = _grid_step(sc)

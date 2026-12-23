@@ -12,7 +12,7 @@ import math
 from typing import Any
 
 from constraints import LayoutConstraints
-from pcb_model import Component, PcbBoard
+from pcb_model import Component, PcbBoard, layer_visible
 
 
 @dataclass
@@ -336,6 +336,8 @@ def draw_proposal_overlay(
     viewport: Any,
     invalid_designators: set[str] | None = None,
     show_labels: bool | None = None,
+    mirror_center_x: float | None = None,
+    view_side: str = "all",
 ) -> bytes:
     """在已渲染的 PCB 位图上叠加提案：原位置灰框、目标位置绿/红框、移动箭头与位号。"""
     import io
@@ -352,14 +354,19 @@ def draw_proposal_overlay(
         show_labels = len(proposal.moves) <= 60
     font = ImageFont.load_default()
 
+    def to_screen(x: float, y: float):
+        if mirror_center_x is not None:
+            x = 2 * mirror_center_x - x
+        return viewport.to_screen(x, y, w, h)
+
     def rect_screen(bbox):
-        x0, y0 = viewport.to_screen(bbox[0], bbox[1], w, h)
-        x1, y1 = viewport.to_screen(bbox[2], bbox[3], w, h)
+        x0, y0 = to_screen(bbox[0], bbox[1])
+        x1, y1 = to_screen(bbox[2], bbox[3])
         return (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
 
     for move in proposal.moves:
         comp = by_des.get(move.designator)
-        if comp is None:
+        if comp is None or not layer_visible(comp.layer, view_side):
             continue
         rot = comp.rotation if move.rotation is None else move.rotation
         orig_box = comp.bbox
@@ -377,8 +384,8 @@ def draw_proposal_overlay(
         draw.rectangle(rect_screen(orig_box), outline=(150, 170, 190, 120), width=1)
         draw.rectangle(rect_screen(target_box), outline=color, width=2)
 
-        ox, oy = viewport.to_screen(comp.x, comp.y, w, h)
-        tx, ty = viewport.to_screen(move.x, move.y, w, h)
+        ox, oy = to_screen(comp.x, comp.y)
+        tx, ty = to_screen(move.x, move.y)
         if math.hypot(tx - ox, ty - oy) > 2.0:
             draw.line((ox, oy, tx, ty), fill=arrow_color, width=2)
             ang = math.atan2(ty - oy, tx - ox)
