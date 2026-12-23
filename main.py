@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""EasyEDA PCB 布局查看器（Flet）。
+"""嘉立创EDA PCB 布局查看器（Flet）。
 
-左侧：连接 EasyEDA、读取当前 PCB、显示与筛选选项、元件/网络列表；
+左侧：连接嘉立创EDA、读取当前 PCB、显示与筛选选项、元件/网络列表；
 右侧：绘制元件封装、焊盘、走线、过孔与网络飞线，支持缩放、平移和点选。
 """
 
@@ -15,27 +15,16 @@ from pathlib import Path
 import flet as ft
 
 from easyeda_client import (
-    BRIDGE_PORT_START,
     EasyEDACli,
     EasyEDAError,
-    STANDARD_PUSH_JS,
-    StandardReceiver,
-    discover_bridge,
     list_backup_projects,
-    list_eda_windows,
     make_demo_board,
     parse_any_json,
-    probe_bridge,
-    read_latest_project_backup,
     read_project_backup,
-    read_pro_pcb,
     read_pro_pcb_cli,
-    select_eda_window,
 )
 from pcb_model import PcbBoard, net_color
 from pcb_render import BG, RenderOptions, Viewport, fit_viewport, render_board
-
-STD_PORT = 18765
 
 
 def _blank_png() -> bytes:
@@ -55,10 +44,7 @@ class PcbViewerApp:
         self.options = RenderOptions()
         self.viewport = Viewport()
         self.render_result = None
-        self.bridge_base: str | None = None
-        self.window_id: str | None = None
         self.cli: EasyEDACli | None = None
-        self.receiver: StandardReceiver | None = None
         self.refresh_task: asyncio.Task | None = None
         self.last_cursor: tuple[float, float] | None = None
         self.last_read_time: str | None = None
@@ -75,7 +61,7 @@ class PcbViewerApp:
 
     def _build_ui(self):
         page = self.page
-        page.title = "EasyEDA PCB 布局查看器"
+        page.title = "嘉立创EDA PCB 布局查看器"
         page.window.width = 1440
         page.window.height = 900
         page.window.min_width = 960
@@ -90,33 +76,19 @@ class PcbViewerApp:
         # 左侧控件
         self.mode = ft.Dropdown(
             label="数据来源",
-            value="backup",
+            value="cli",
             color="#E6F4FA",
             options=[
+                ft.DropdownOption(key="cli", text="嘉立创EDA 专业版（原生 CLI）"),
                 ft.DropdownOption(key="backup", text="当前项目（本地备份，免连接）"),
-                ft.DropdownOption(key="cli", text="EasyEDA Pro（原生 CLI）"),
-                ft.DropdownOption(key="pro", text="EasyEDA Pro（API 网关）"),
-                ft.DropdownOption(key="standard", text="EasyEDA 标准版（本地推送）"),
                 ft.DropdownOption(key="file", text="导入 PCB JSON 文件"),
                 ft.DropdownOption(key="demo", text="演示数据"),
             ],
             on_select=self._on_mode_change,
         )
-        self.address = ft.TextField(
-            label="桥接地址 / 接收端口",
-            value=f"127.0.0.1:{BRIDGE_PORT_START}",
-            hint_text="127.0.0.1:49620",
-            color="#E6F4FA",
-            dense=True,
-        )
-        self.btn_connect = ft.Button("连接 EasyEDA", icon=ft.Icons.LINK, on_click=self._on_connect)
+        self.btn_connect = ft.Button("连接嘉立创EDA", icon=ft.Icons.LINK, on_click=self._on_connect)
         self.btn_read = ft.Button("读取当前 PCB", icon=ft.Icons.REFRESH, on_click=self._on_read)
         self.btn_file = ft.OutlinedButton("选择 JSON 文件", icon=ft.Icons.FOLDER_OPEN, on_click=self._on_pick_file, visible=False)
-        self.btn_copy = ft.OutlinedButton("复制推送脚本", icon=ft.Icons.CONTENT_COPY, on_click=self._on_copy_js, visible=False)
-        self.window_selector = ft.Dropdown(
-            label="EDA 窗口", value="", color="#E6F4FA", visible=False, dense=True,
-            options=[], on_select=self._on_window_select,
-        )
         self.cli_path = ft.TextField(
             label="CLI 路径（可留空自动探测）", value="", color="#E6F4FA", dense=True, visible=False,
             hint_text=r"C:\Program Files\lceda-pro\lceda-pro.exe",
@@ -132,13 +104,8 @@ class PcbViewerApp:
         self.btn_doctor = ft.OutlinedButton("检测环境", icon=ft.Icons.HEALTH_AND_SAFETY, visible=False, on_click=self._on_doctor)
         self.status = ft.Text("未连接", size=12, color="#FFA94D", selectable=True)
         self.hint = ft.Text(
-            "在 EasyEDA Pro 中安装 Run API Gateway 扩展并启用「允许外部交互」，"
-            "然后点「连接 EasyEDA」自动扫描 49620-49629 端口。",
+            "直接调用嘉立创EDA 专业版自带的 CLI：点击「连接 CLI」即可读取当前 PCB 并更新元器件信息。",
             size=11, color="#8FA4B8", selectable=True,
-        )
-        self.std_script = ft.Text(
-            STANDARD_PUSH_JS.format(port=STD_PORT),
-            size=10, color="#9AD9FF", font_family="Consolas", selectable=True, visible=False,
         )
 
         self.chk_components = ft.Checkbox(label="元件封装", value=True, on_change=self._on_option_change)
@@ -179,20 +146,17 @@ class PcbViewerApp:
                 scroll=ft.ScrollMode.ADAPTIVE,
                 spacing=12,
                 controls=[
-                    ft.Text("EasyEDA PCB 布局查看器", size=19, weight=ft.FontWeight.BOLD, color="#E6F4F1"),
-                    self._card("1. 连接 EasyEDA", [
+                    ft.Text("嘉立创EDA PCB 布局查看器", size=19, weight=ft.FontWeight.BOLD, color="#E6F4F1"),
+                    self._card("1. 连接嘉立创EDA", [
                         self.mode,
-                        self.address,
                         ft.Row([self.btn_connect, self.btn_read], spacing=8),
-                        ft.Row([self.btn_file, self.btn_copy], spacing=8),
-                        self.window_selector,
+                        self.btn_file,
                         self.cli_path,
                         self.cli_session,
                         self.btn_doctor,
                         self.backup_selector,
                         self.status,
                         self.hint,
-                        self.std_script,
                     ]),
                     self._card("2. 显示选项", [
                         ft.Row(
@@ -240,9 +204,8 @@ class PcbViewerApp:
                 mouse_cursor=ft.MouseCursor.PRECISE,
             ),
         )
-        # FilePicker / Clipboard 属于 Service，实例化后自动注册，不能放入 overlay
+        # FilePicker 属于 Service，实例化后自动注册，不能放入 overlay
         self.picker = ft.FilePicker()
-        self.clipboard = ft.Clipboard()
 
         right = ft.Container(
             expand=True,
@@ -268,7 +231,7 @@ class PcbViewerApp:
             ),
         )
 
-        self._apply_mode_ui(self.mode.value or "backup")
+        self._apply_mode_ui(self.mode.value or "cli")
         page.add(ft.Row(expand=True, spacing=0, controls=[left, right]))
 
     @staticmethod
@@ -362,7 +325,7 @@ class PcbViewerApp:
         self._redraw()
         self.last_read_time = datetime.now().strftime("%H:%M:%S")
         self._set_status(
-            f"最后读取 {self.last_read_time} · {len(board.components)} 元件 · {self.bridge_base or board.source}",
+            f"最后读取 {self.last_read_time} · {len(board.components)} 元件 · {board.source}",
             "#69DB7C",
         )
 
@@ -484,11 +447,18 @@ class PcbViewerApp:
     async def _initial_load(self):
         # 等待首帧控件挂载完成再更新，避免 update() 时序问题
         await asyncio.sleep(0.2)
-        if self.mode.value == "backup":
-            await self._read_backup()
-            if self.board is not None and self.board.source.startswith("本地项目备份"):
+        if self.mode.value == "cli":
+            await self._connect_cli()
+            if self.board is not None:
                 return
-        self._load_board(make_demo_board(), "已载入演示板，可在左上角选择「当前项目（本地备份）」读取真实 PCB")
+        elif self.mode.value == "backup":
+            await self._read_backup()
+            if self.board is not None:
+                return
+        self._load_board(
+            make_demo_board(),
+            "已载入演示板，可在左上角选择「嘉立创EDA 专业版（原生 CLI）」连接客户端",
+        )
 
     async def _on_keyboard(self, e: ft.KeyboardEvent):
         key = (e.key or "").lower()
@@ -560,111 +530,58 @@ class PcbViewerApp:
     async def _on_mode_change(self, e):
         mode = self.mode.value
         self._apply_mode_ui(mode)
-        for c in (self.address, self.btn_connect, self.btn_read, self.btn_file, self.btn_copy,
-                  self.window_selector, self.chk_auto_refresh, self.hint, self.std_script,
-                  self.cli_path, self.cli_session, self.btn_doctor, self.backup_selector, self.mode):
+        for c in (self.btn_connect, self.btn_read, self.btn_file, self.chk_auto_refresh,
+                  self.hint, self.cli_path, self.cli_session, self.btn_doctor,
+                  self.backup_selector, self.mode):
             self._safe_update(c)
         if mode == "backup":
             await self._read_backup()
+        elif mode == "cli":
+            await self._connect_cli()
         elif mode == "demo":
             self._load_board(make_demo_board(), "已载入演示板")
 
     def _apply_mode_ui(self, mode: str):
         """根据数据来源模式切换控件可见性与提示文案（不触发 update）。"""
-        self.window_selector.visible = False
         self.cli_path.visible = mode == "cli"
         self.cli_session.visible = mode == "cli"
         self.btn_doctor.visible = mode == "cli"
         self.backup_selector.visible = mode == "backup"
-        # 非 Pro 模式没有网关可轮询，自动停止并禁用刷新
-        if mode != "pro" and self.chk_auto_refresh.value:
+        # 仅 CLI 模式支持轮询刷新
+        if mode != "cli" and self.chk_auto_refresh.value:
             self.chk_auto_refresh.value = False
             if self.refresh_task and not self.refresh_task.done():
                 self.refresh_task.cancel()
             self.refresh_task = None
-        self.chk_auto_refresh.disabled = mode != "pro"
+        self.chk_auto_refresh.disabled = mode != "cli"
         if mode == "backup":
-            self.address.value = "本地项目备份（免连接）"
-            self.address.disabled = True
             self.btn_connect.visible = True
             self.btn_connect.content = "读取最新备份"
             self.btn_read.visible = False
             self.btn_file.visible = False
-            self.btn_copy.visible = False
-            self.std_script.visible = False
             self.hint.value = (
                 "直接读取嘉立创EDA 专业版在本机保存的在线项目备份（online-projects-backup），"
                 "默认取最近修改的项目，点击即可查看当前 PCB 布局与网络。"
             )
         elif mode == "cli":
-            self.address.value = "本机原生 CLI"
-            self.address.disabled = True
             self.btn_connect.visible = True
             self.btn_connect.content = "连接 CLI"
             self.btn_read.visible = True
             self.btn_file.visible = False
-            self.btn_copy.visible = False
-            self.std_script.visible = False
-            self.cli_path.visible = True
-            self.cli_session.visible = True
-            self.btn_doctor.visible = True
             self.hint.value = (
-                "直接调用嘉立创EDA 专业版自带的 easyeda-pro / lceda-pro 命令行："
-                "检测环境 → 选择会话 → 读取当前 PCB。客户端需处于运行状态。"
-            )
-        elif mode == "standard":
-            self.address.value = f"127.0.0.1:{STD_PORT}"
-            self.address.disabled = False
-            self.cli_path.visible = False
-            self.cli_session.visible = False
-            self.btn_doctor.visible = False
-            self.btn_connect.visible = True
-            self.btn_connect.content = "启动本地接收"
-            self.btn_read.visible = False
-            self.btn_file.visible = False
-            self.btn_copy.visible = True
-            self.std_script.visible = True
-            self.std_script.value = STANDARD_PUSH_JS.format(port=STD_PORT)
-            self.hint.value = (
-                "在 EasyEDA 标准版「高级 → 扩展 → 运行脚本代码」中粘贴下方脚本并运行，"
-                "即可把当前 PCB 推送到本窗口。"
+                "直接调用嘉立创EDA 专业版自带的 lceda-pro / easyeda-pro 命令行："
+                "点击「连接 CLI」自动检测环境并读取当前 PCB，更新元件与网络信息。客户端需处于运行状态。"
             )
         elif mode == "file":
-            self.address.disabled = False
-            self.cli_path.visible = False
-            self.cli_session.visible = False
-            self.btn_doctor.visible = False
             self.btn_connect.visible = False
             self.btn_read.visible = False
             self.btn_file.visible = True
-            self.btn_copy.visible = False
-            self.std_script.visible = False
-            self.hint.value = "支持导入 EasyEDA 标准版 PCB JSON，或 Pro 网关读取结果 JSON。"
-        elif mode == "demo":
-            self.address.disabled = False
-            self.cli_path.visible = False
-            self.cli_session.visible = False
-            self.btn_doctor.visible = False
+            self.hint.value = "支持导入嘉立创EDA 专业版 JSON 数据。"
+        else:
             self.btn_connect.visible = False
             self.btn_read.visible = False
             self.btn_file.visible = False
-            self.btn_copy.visible = False
-            self.std_script.visible = False
-            self.hint.value = "点击「读取最新备份」查看本机最近的嘉立创EDA 项目布局。"
-        else:
-            self.address.value = f"127.0.0.1:{BRIDGE_PORT_START}"
-            self.address.disabled = False
-            self.btn_connect.visible = True
-            self.btn_connect.content = "连接 EasyEDA"
-            self.btn_read.visible = True
-            self.btn_file.visible = False
-            self.btn_copy.visible = False
-            self.std_script.visible = False
-            self.hint.value = (
-                "在 EasyEDA Pro 中安装 Run API Gateway 扩展并启用「允许外部交互」，"
-                "然后点「连接 EasyEDA」自动扫描 49620-49629 端口。"
-            )
-            self._set_status("未连接", "#FFA94D")
+            self.hint.value = "演示数据，无需连接嘉立创EDA。"
 
     def _on_auto_refresh(self, e):
         if self.chk_auto_refresh.value:
@@ -681,70 +598,26 @@ class PcbViewerApp:
         try:
             while self.chk_auto_refresh.value:
                 await asyncio.sleep(3.0)
-                if self.mode.value != "pro" or not self.bridge_base:
+                if self.mode.value != "cli" or self.cli is None:
                     continue
                 try:
-                    board = read_pro_pcb(self.bridge_base, self.window_id)
+                    board = await asyncio.to_thread(
+                        read_pro_pcb_cli, self.cli, self.cli_session.value or None
+                    )
                     self._update_board_preserve_view(board)
                 except Exception as exc:  # noqa: BLE001
                     self._log(f"自动刷新失败：{exc}")
         except asyncio.CancelledError:
             pass
 
-    async def _on_window_select(self, e):
-        self.window_id = self.window_selector.value or None
-        if self.window_id and self.bridge_base:
-            try:
-                select_eda_window(self.bridge_base, self.window_id)
-                await self._on_read(None)
-            except EasyEDAError as exc:
-                self._log(f"切换 EDA 窗口失败：{exc}")
-
     async def _on_connect(self, e):
         mode = self.mode.value
         if mode == "backup":
             await self._read_backup()
-            return
-        if mode == "standard":
-            await self._start_receiver()
-            return
-        if mode == "cli":
+        elif mode == "cli":
             await self._connect_cli()
-            return
-        if mode == "demo":
+        elif mode == "demo":
             self._load_board(make_demo_board(), "已载入演示板")
-            return
-        self._set_status("正在扫描 EasyEDA Pro 网关...", "#FFD166")
-        try:
-            info = discover_bridge(host="127.0.0.1")
-            if info is None:
-                info = probe_bridge(self.address.value)
-            if info is None:
-                raise EasyEDAError("未发现桥接服务，请启动 easyeda-api-skill 的 bridge-server 并检查端口")
-            self.bridge_base = info["base"]
-            health = info["health"]
-            windows = list_eda_windows(self.bridge_base)
-            self.window_id = next((w["windowId"] for w in windows if w.get("active")), None)
-            self.window_selector.options = [
-                ft.DropdownOption(key=w["windowId"], text=f"窗口 {w['windowId']}" + ("（当前）" if w.get("active") else ""))
-                for w in windows
-            ]
-            self.window_selector.value = self.window_id or ""
-            self.window_selector.visible = len(windows) > 1
-            self._safe_update(self.window_selector)
-            if health.get("edaConnected"):
-                self._set_status(
-                    f"已连接 {self.bridge_base} · EDA 窗口 {health.get('edaWindowCount', len(windows))} 个",
-                    "#69DB7C",
-                )
-                self._log(f"已连接网关 {self.bridge_base}，开始读取 PCB...")
-                await self._on_read(None)
-            else:
-                self._set_status(f"网关在线 {self.bridge_base}，等待 EasyEDA 扩展连接", "#FFA94D")
-                self._log("网关已启动，请在 EasyEDA Pro 中点击 API Gateway → Reconnect")
-        except EasyEDAError as exc:
-            self._set_status(f"连接失败：{exc}", "#FF6B6B")
-            self._log(f"连接失败：{exc}")
 
     async def _connect_cli(self):
         """连接本机嘉立创EDA 原生 CLI（easyeda-pro / lceda-pro）。"""
@@ -768,12 +641,12 @@ class PcbViewerApp:
                 self.cli_path.value = cli.exe_path
                 self._safe_update(self.cli_path)
             self._set_status("正在检测 CLI 环境...", "#FFD166")
-            health = cli.doctor()
+            health = await asyncio.to_thread(cli.doctor)
             connected = bool(health.get("connected"))
             endpoint = health.get("endpoint") or "未知"
             version = health.get("bridgeVersion") or "-"
             self._log(f"CLI doctor：endpoint={endpoint} connected={connected} version={version}")
-            sessions = cli.session_list()
+            sessions = await asyncio.to_thread(cli.session_list)
             self.cli_session.options = [
                 ft.DropdownOption(
                     key=s["sessionId"],
@@ -807,7 +680,7 @@ class PcbViewerApp:
             self._set_status("未检测到嘉立创EDA CLI", "#FF6B6B")
             return
         try:
-            health = self.cli.doctor()
+            health = await asyncio.to_thread(self.cli.doctor)
             self._set_status(
                 f"doctor：endpoint={health.get('endpoint')} connected={health.get('connected')} "
                 f"version={health.get('bridgeVersion') or '-'}",
@@ -820,48 +693,11 @@ class PcbViewerApp:
     async def _on_cli_session(self, e):
         self._log(f"已选择会话 {self.cli_session.value}")
 
-    async def _start_receiver(self):
-        try:
-            port = int(self.address.value.split(":")[-1])
-        except ValueError:
-            port = STD_PORT
-        if self.receiver:
-            self.receiver.stop()
-        self.receiver = StandardReceiver(port, self._on_std_push)
-        try:
-            self.receiver.start()
-        except OSError as exc:
-            self._set_status(f"接收服务启动失败：{exc}", "#FF6B6B")
-            return
-        self.std_script.value = STANDARD_PUSH_JS.format(port=port)
-        self._safe_update(self.std_script)
-        self._set_status(f"本地接收已启动：{self.receiver.url}/pcb，等待标准版推送", "#69DB7C")
-        self._log(f"标准版接收服务已启动，端口 {port}")
-
-    def _on_std_push(self, board: PcbBoard):
-        self._load_board(board, f"收到标准版推送：{len(board.components)} 个元件，{len(board.nets)} 个网络")
-
     async def _on_read(self, e):
         if self.mode.value == "backup":
             await self._read_backup()
-            return
-        if self.mode.value == "cli":
+        elif self.mode.value == "cli":
             await self._read_via_cli()
-            return
-        if not self.bridge_base:
-            await self._on_connect(None)
-            if not self.bridge_base:
-                return
-        self._set_status("正在读取当前 PCB 布局...", "#FFD166")
-        try:
-            board = read_pro_pcb(self.bridge_base, self.window_id)
-            self._load_board(board, f"读取完成：{len(board.components)} 个元件，{len(board.pads)} 个焊盘，{len(board.nets)} 个网络")
-        except EasyEDAError as exc:
-            self._set_status(f"读取失败：{exc}", "#FF6B6B")
-            self._log(f"读取失败：{exc}")
-        except Exception as exc:  # noqa: BLE001
-            self._set_status(f"解析失败：{exc}", "#FF6B6B")
-            self._log(f"解析失败：{exc}")
 
     async def _read_via_cli(self):
         """通过原生 CLI 读取当前 PCB；连不上时自动改读本地项目备份。"""
@@ -872,14 +708,16 @@ class PcbViewerApp:
             return
         self._set_status("正在通过 CLI 读取当前 PCB...", "#FFD166")
         try:
-            board = read_pro_pcb_cli(self.cli, self.cli_session.value or None)
+            board = await asyncio.to_thread(
+                read_pro_pcb_cli, self.cli, self.cli_session.value or None
+            )
             self._load_board(board, f"CLI 读取完成：{len(board.components)} 个元件，{len(board.nets)} 个网络")
         except EasyEDAError as exc:
             self._log(f"CLI 读取失败：{exc}")
-            await self._read_backup(fallback=f"CLI 读取失败，已改读本地项目备份")
+            await self._read_backup(fallback="CLI 读取失败，已改读本地项目备份")
         except Exception as exc:  # noqa: BLE001
             self._log(f"CLI 解析失败：{exc}")
-            await self._read_backup(fallback=f"CLI 解析失败，已改读本地项目备份")
+            await self._read_backup(fallback="CLI 解析失败，已改读本地项目备份")
 
     async def _read_backup(self, fallback: str = ""):
         """读取嘉立创EDA 本地项目备份（默认最新修改的项目）。"""
@@ -923,7 +761,7 @@ class PcbViewerApp:
 
     async def _on_pick_file(self, e):
         files = await self.picker.pick_files(
-            dialog_title="选择 EasyEDA PCB JSON",
+            dialog_title="选择嘉立创EDA PCB JSON",
             allowed_extensions=["json", "txt"],
         )
         if not files:
@@ -949,11 +787,6 @@ class PcbViewerApp:
         )
         if path:
             self._log(f"已导出布局 PNG：{path}")
-
-    async def _on_copy_js(self, e):
-        await self.clipboard.set(self.std_script.value or "")
-        self._log("推送脚本已复制到剪贴板")
-
 
 def main(page: ft.Page):
     PcbViewerApp(page)

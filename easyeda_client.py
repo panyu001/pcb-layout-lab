@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""EasyEDA 连接与 PCB 数据读取。
+"""嘉立创EDA 连接与 PCB 数据读取。
 
-支持三种数据来源：
-1. EasyEDA Pro —— 通过官方 Run API Gateway 桥接服务的 HTTP /execute 接口读取当前 PCB；
-2. EasyEDA 标准版 —— 编辑器内脚本调用 api('getSource', {type:'json'}) 后 POST 到本地接收服务；
-3. 导入 JSON 文件 —— 直接解析上述两种格式的 JSON 文件。
+主要数据来源：
+1. 嘉立创EDA 专业版原生 CLI —— 调用客户端自带的 lceda-pro / easyeda-pro 命令读取当前 PCB；
+2. 本地项目备份 —— 解析 online-projects-backup 中的 .epru 项目源码；
+3. 导入 JSON 文件 —— 解析专业版读取结果或标准版 PCB JSON。
 """
 
 from __future__ import annotations
@@ -690,7 +690,7 @@ def parse_pro_payload(obj: dict) -> PcbBoard:
     board = PcbBoard(
         project=_s((obj.get("project") or {}).get("name"), "当前项目"),
         name=_s((obj.get("pcb") or {}).get("name"), "当前 PCB"),
-        source="EasyEDA Pro",
+        source="嘉立创EDA 专业版",
     )
     k = MIL_TO_MM
     by_id: dict[str, Component] = {}
@@ -860,9 +860,9 @@ def parse_standard_json(data: Any) -> PcbBoard:
         raise EasyEDAError("未找到 EasyEDA 标准版 PCB 的 shape 字段")
 
     board = PcbBoard(
-        project=_s(data.get("projectName"), "EasyEDA 标准版"),
+        project=_s(data.get("projectName"), "嘉立创EDA"),
         name=_s(data.get("fileName"), "当前 PCB"),
-        source="EasyEDA 标准版",
+        source="嘉立创EDA",
     )
     k = PX_TO_MM
 
