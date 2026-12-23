@@ -1,0 +1,1165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>嘉立创EDA 布局算法中间件 · 迭代路线图</title>
+<style>
+  :root {
+    --bg: #0B1118;
+    --panel: #111A24;
+    --card: #162230;
+    --card-2: #1B2A3A;
+    --border: #26384B;
+    --text: #E6F4FA;
+    --muted: #8FA4B8;
+    --dim: #6F869C;
+    --green: #3DD68C;
+    --green-bg: rgba(61, 214, 140, .12);
+    --blue: #5AB0FF;
+    --blue-bg: rgba(90, 176, 255, .12);
+    --amber: #FFB454;
+    --amber-bg: rgba(255, 180, 84, .12);
+    --red: #FF6B6B;
+    --purple: #C792EA;
+    --radius: 14px;
+    --mono: "Cascadia Code", "Consolas", "SFMono-Regular", Menlo, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1100px 520px at 12% -8%, rgba(61, 214, 140, .10), transparent 60%),
+      radial-gradient(900px 480px at 96% 0%, rgba(90, 176, 255, .10), transparent 60%),
+      var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 36px 22px 80px; }
+
+  /* ---------- Header ---------- */
+  .hero {
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 30px 30px 26px;
+    background:
+      linear-gradient(135deg, rgba(61, 214, 140, .08), transparent 42%),
+      linear-gradient(315deg, rgba(90, 176, 255, .09), transparent 46%),
+      var(--panel);
+    position: relative;
+    overflow: hidden;
+  }
+  .hero::after {
+    content: "";
+    position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px);
+    background-size: 34px 34px;
+    mask-image: linear-gradient(to bottom, black, transparent 78%);
+    pointer-events: none;
+  }
+  .hero > * { position: relative; z-index: 1; }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 12px; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--green); font-weight: 700; margin-bottom: 10px;
+  }
+  .eyebrow::before { content: ""; width: 22px; height: 2px; background: var(--green); border-radius: 2px; }
+  h1 { font-size: clamp(24px, 3.2vw, 36px); line-height: 1.25; margin: 0 0 12px; letter-spacing: -.01em; }
+  .subtitle { color: var(--muted); max-width: 860px; margin: 0; font-size: 14.5px; }
+  .hero-meta { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 10px; border-radius: 999px; font-size: 12px;
+    border: 1px solid var(--border); color: var(--muted); background: rgba(255,255,255,.025);
+  }
+  .chip strong { color: var(--text); font-weight: 600; }
+
+  /* ---------- Stats ---------- */
+  .stats {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 18px;
+  }
+  .stat {
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 16px 16px 14px;
+  }
+  .stat .label { font-size: 12px; color: var(--dim); }
+  .stat .value { font-size: 28px; font-weight: 700; letter-spacing: -.02em; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .stat .value.green { color: var(--green); }
+  .stat .value.blue { color: var(--blue); }
+  .stat .value.amber { color: var(--amber); }
+  .stat .hint { font-size: 11.5px; color: var(--dim); margin-top: 2px; }
+  .progress-shell {
+    margin-top: 14px; background: var(--card); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 14px 16px;
+  }
+  .progress-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; color: var(--muted); margin-bottom: 8px; }
+  .progress-head strong { color: var(--green); font-size: 14px; }
+  .bar { height: 10px; background: #0C141D; border-radius: 999px; overflow: hidden; border: 1px solid #1E2E40; }
+  .bar > i { display: block; height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, var(--green), var(--blue)); transition: width .35s ease; }
+
+  /* ---------- Sections ---------- */
+  section.block { margin-top: 30px; }
+  .section-title { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-size: 18px; }
+  .section-title .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px rgba(61,214,140,.12); }
+  .section-title small { color: var(--dim); font-size: 12px; font-weight: 400; }
+
+  .vision-grid { display: grid; grid-template-columns: 1.15fr .85fr; gap: 14px; }
+  .panel {
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px;
+  }
+  .panel h3 { margin: 0 0 10px; font-size: 15px; color: #CFE8F5; }
+  .panel p { margin: 0 0 10px; color: var(--muted); font-size: 13.5px; }
+  .panel p:last-child { margin-bottom: 0; }
+  .goal-list { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13.5px; }
+  .goal-list li { margin: 7px 0; }
+  .goal-list strong { color: var(--text); font-weight: 600; }
+
+  /* ---------- Architecture ---------- */
+  .arch {
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 18px; overflow-x: auto;
+  }
+  .arch-row { display: flex; align-items: stretch; gap: 10px; min-width: 880px; }
+  .arch-node {
+    flex: 1; min-width: 120px; background: #122030; border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 12px 10px; position: relative;
+  }
+  .arch-node .n { font-size: 11px; color: var(--dim); font-family: var(--mono); }
+  .arch-node .t { font-size: 13px; font-weight: 700; margin: 3px 0 4px; color: #E9F5FC; }
+  .arch-node .d { font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+  .arch-node.accent { border-color: rgba(61,214,140,.45); background: linear-gradient(180deg, rgba(61,214,140,.10), #122030 60%); }
+  .arch-node.blue { border-color: rgba(90,176,255,.4); }
+  .arch-arrow { display: flex; align-items: center; justify-content: center; color: var(--dim); font-size: 18px; flex: 0 0 18px; }
+  .arch-note { margin-top: 12px; color: var(--dim); font-size: 12px; }
+
+  /* ---------- Controls ---------- */
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 12px 14px; position: sticky; top: 10px; z-index: 20;
+    backdrop-filter: blur(10px);
+  }
+  .search {
+    flex: 1 1 220px; min-width: 180px;
+    background: #0D1620; border: 1px solid var(--border); border-radius: 9px;
+    padding: 8px 12px; color: var(--text); font-size: 13px; outline: none;
+  }
+  .search:focus { border-color: rgba(61,214,140,.6); box-shadow: 0 0 0 3px rgba(61,214,140,.10); }
+  .filters { display: flex; flex-wrap: wrap; gap: 6px; }
+  .fbtn {
+    border: 1px solid var(--border); background: #0E1722; color: var(--muted);
+    padding: 7px 11px; border-radius: 8px; font-size: 12.5px; cursor: pointer;
+    transition: .16s ease; font-family: inherit;
+  }
+  .fbtn:hover { color: var(--text); border-color: #3A536C; }
+  .fbtn.active { background: var(--green-bg); color: var(--green); border-color: rgba(61,214,140,.45); font-weight: 600; }
+  .tool-btn {
+    border: 1px solid var(--border); background: transparent; color: var(--muted);
+    padding: 7px 10px; border-radius: 8px; font-size: 12px; cursor: pointer; font-family: inherit;
+  }
+  .tool-btn:hover { color: var(--text); border-color: #3A536C; }
+
+  /* ---------- Phases ---------- */
+  .phase {
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    margin-top: 14px; overflow: hidden;
+  }
+  .phase-head {
+    display: flex; align-items: center; gap: 12px; padding: 16px 18px;
+    background: linear-gradient(180deg, rgba(255,255,255,.025), transparent);
+    border-bottom: 1px solid rgba(38, 56, 75, .7);
+    cursor: pointer; user-select: none;
+  }
+  .phase-head:hover { background: rgba(255,255,255,.03); }
+  .phase-num {
+    flex: 0 0 34px; height: 34px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+    background: #0E1924; border: 1px solid var(--border); color: var(--blue); font-family: var(--mono); font-size: 12px; font-weight: 700;
+  }
+  .phase-info { flex: 1; min-width: 0; }
+  .phase-info h3 { margin: 0; font-size: 15px; }
+  .phase-info p { margin: 2px 0 0; font-size: 12px; color: var(--dim); }
+  .phase-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  .mini-bar { width: 76px; height: 6px; background: #0C141D; border: 1px solid #1E2E40; border-radius: 99px; overflow: hidden; }
+  .mini-bar i { display: block; height: 100%; width: 0; background: var(--green); border-radius: 99px; }
+  .phase-count { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .caret { color: var(--dim); font-size: 12px; transition: transform .2s ease; }
+  .phase.collapsed .caret { transform: rotate(-90deg); }
+  .phase.collapsed .tasks { display: none; }
+  .tasks { padding: 4px 14px 14px; }
+
+  /* ---------- Tasks ---------- */
+  .task {
+    display: grid; grid-template-columns: 22px 1fr; gap: 10px;
+    padding: 11px 8px 10px; border-bottom: 1px dashed rgba(38, 56, 75, .55);
+  }
+  .task:last-child { border-bottom: none; }
+  .task.hidden { display: none; }
+  .cb-wrap { padding-top: 2px; }
+  input.cb {
+    appearance: none; -webkit-appearance: none; width: 17px; height: 17px; margin: 0;
+    border: 1.5px solid #3A536C; border-radius: 5px; background: #0D1620;
+    display: grid; place-content: center; cursor: pointer; transition: .15s ease;
+  }
+  input.cb::after {
+    content: ""; width: 9px; height: 5px; border-left: 2px solid #07130D; border-bottom: 2px solid #07130D;
+    transform: rotate(-45deg) translate(0, -1px); opacity: 0; transition: opacity .12s ease;
+  }
+  input.cb:hover { border-color: var(--green); }
+  input.cb:checked { background: var(--green); border-color: var(--green); }
+  input.cb:checked::after { opacity: 1; }
+  .task-main { min-width: 0; }
+  .task-top { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+  .task-title { font-size: 13.8px; font-weight: 600; color: var(--text); }
+  .task.done .task-title { color: #A9D8C2; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1;
+    padding: 4px 7px; border-radius: 999px; border: 1px solid transparent; white-space: nowrap; font-weight: 600;
+  }
+  .badge.done { color: var(--green); background: var(--green-bg); border-color: rgba(61,214,140,.3); }
+  .badge.doing { color: var(--blue); background: var(--blue-bg); border-color: rgba(90,176,255,.3); }
+  .badge.todo { color: var(--amber); background: var(--amber-bg); border-color: rgba(255,180,84,.28); }
+  .badge.p0 { color: #FFD166; background: rgba(255,209,102,.08); border-color: rgba(255,209,102,.25); }
+  .badge.p1 { color: var(--muted); background: rgba(143,164,184,.08); border-color: rgba(143,164,184,.2); }
+  .badge.p2 { color: var(--dim); background: rgba(111,134,156,.07); border-color: rgba(111,134,156,.18); }
+  .task-desc { margin: 5px 0 0; font-size: 12.5px; color: var(--muted); }
+  details.more { margin-top: 7px; }
+  details.more summary {
+    cursor: pointer; color: var(--dim); font-size: 12px; list-style: none; display: inline-flex; align-items: center; gap: 5px;
+  }
+  details.more summary::-webkit-details-marker { display: none; }
+  details.more summary::before { content: "▸"; font-size: 10px; transition: transform .15s ease; }
+  details.more[open] summary::before { transform: rotate(90deg); }
+  details.more summary:hover { color: var(--blue); }
+  .more-body {
+    margin-top: 8px; padding: 10px 12px; border-left: 2px solid rgba(90,176,255,.35);
+    background: rgba(8, 14, 21, .45); border-radius: 0 8px 8px 0; font-size: 12.5px; color: var(--muted);
+  }
+  .more-body b { color: #CFE8F5; font-weight: 600; }
+  .more-body ul { margin: 5px 0 8px; padding-left: 18px; }
+  .more-body li { margin: 3px 0; }
+  .more-body .meta-line { margin-top: 4px; color: var(--dim); font-size: 11.5px; }
+  .more-body code {
+    font-family: var(--mono); font-size: 11.5px; background: rgba(255,255,255,.06);
+    padding: 1px 5px; border-radius: 4px; color: #BFE3F7;
+  }
+
+  .next-box {
+    margin-top: 24px; border: 1px solid rgba(61,214,140,.35); border-radius: var(--radius);
+    background: linear-gradient(135deg, rgba(61,214,140,.09), rgba(90,176,255,.05), var(--card));
+    padding: 20px;
+  }
+  .next-box h3 { margin: 0 0 10px; font-size: 15px; color: var(--green); }
+  .next-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .next-item { background: rgba(8, 14, 21, .42); border: 1px solid var(--border); border-radius: 10px; padding: 12px 13px; }
+  .next-item .step { font-size: 11px; color: var(--blue); font-family: var(--mono); }
+  .next-item .t { font-size: 13px; font-weight: 600; margin: 3px 0 4px; }
+  .next-item .d { font-size: 12px; color: var(--muted); }
+
+  footer { margin-top: 34px; color: var(--dim); font-size: 12px; text-align: center; line-height: 1.9; }
+  footer code { font-family: var(--mono); color: var(--muted); }
+
+  @media (max-width: 860px) {
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .vision-grid { grid-template-columns: 1fr; }
+    .next-grid { grid-template-columns: 1fr; }
+    .hero { padding: 22px 18px; }
+    .wrap { padding: 22px 12px 60px; }
+    .toolbar { position: static; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <div class="eyebrow">JLC EDA · Middleware &amp; Layout Lab</div>
+    <h1>嘉立创EDA 布局算法中间件 · 迭代路线图</h1>
+    <p class="subtitle">
+      从「PCB / 原理图查看器」升级为「嘉立创EDA 数据中间件 + 布局算法实验平台」：
+      把项目数据抽出来交给 Python / AI 程序做分组、布局、布线与评估，验证通过后再安全回写到嘉立创EDA。
+    </p>
+    <div class="hero-meta">
+      <span class="chip">当前项目：<strong>冷镜式露点传感器 PCB 设计_布局整理</strong></span>
+      <span class="chip">PCB：<strong>PCB2_2 / PCB2_1</strong></span>
+      <span class="chip">原理图：<strong>Schematic2_2 / Schematic2_1（6 个图页）</strong></span>
+      <span class="chip">更新：<strong>2026-12-23</strong></span>
+    </div>
+
+    <div class="stats">
+      <div class="stat">
+        <div class="label">任务总数</div>
+        <div class="value" id="stat-total">0</div>
+        <div class="hint">跨 9 个阶段</div>
+      </div>
+      <div class="stat">
+        <div class="label">已完成</div>
+        <div class="value green" id="stat-done">0</div>
+        <div class="hint">已跑通并验证</div>
+      </div>
+      <div class="stat">
+        <div class="label">进行中</div>
+        <div class="value blue" id="stat-doing">0</div>
+        <div class="hint">有雏形，待补全</div>
+      </div>
+      <div class="stat">
+        <div class="label">待开始</div>
+        <div class="value amber" id="stat-todo">0</div>
+        <div class="hint">尚未实现</div>
+      </div>
+    </div>
+    <div class="progress-shell">
+      <div class="progress-head">
+        <span>整体完成度（勾选任务实时更新）</span>
+        <strong id="progress-text">0%</strong>
+      </div>
+      <div class="bar"><i id="progress-fill"></i></div>
+    </div>
+  </header>
+
+  <section class="block">
+    <h2 class="section-title"><span class="dot"></span>产品定位与延伸目标 <small>这个软件到底要解决什么问题</small></h2>
+    <div class="vision-grid">
+      <div class="panel">
+        <h3>一句话定位</h3>
+        <p>
+          它是一个<strong>连接嘉立创EDA 与 Python/AI 算法实验的中间件</strong>：
+          向上从嘉立创EDA 抽取 PCB、原理图、网表、封装与工程约束；向下为多种布局/布线算法提供统一数据接口；
+          算法在离线环境里快速试错、评估、对比，验证通过后再把结果安全回写到嘉立创EDA。
+        </p>
+        <h3>为什么要做</h3>
+        <p>
+          PCB 布局的核心矛盾是「连线相关的元器件要放在一起，但大接插件、固定件、电源/模拟/数字分区又不能乱动」。
+          人工布局依赖经验、迭代慢；直接在 EDA 里试算法风险高、难回滚。
+          把数据抽出来，就能用 Python 快速实现不同算法（聚类、力导向、模拟退火、遗传、强化学习、LLM 辅助等），
+          用同一套指标做 A/B 对比，再回写验证。
+        </p>
+        <h3>最终目标</h3>
+        <ul class="goal-list">
+          <li><strong>布局算法：</strong>根据原理图功能分组、网络连接、器件尺寸与工程约束，自动生成可用的 PCB 布局。</li>
+          <li><strong>连线/布线：</strong>优化飞线、引脚分配与走线拓扑，减少线长、交叉与拥塞。</li>
+          <li><strong>可验证：</strong>每次算法输出都有量化指标（HPWL、交叉、重叠、约束违反等）和可视化对比。</li>
+          <li><strong>可回写：</strong>通过嘉立创EDA CLI 安全应用布局，先 dry-run、可撤销、锁定件不动。</li>
+          <li><strong>可扩展：</strong>算法以 Python 插件形式接入，方便持续试验不同方法与 AI 生成程序。</li>
+        </ul>
+      </div>
+      <div class="panel">
+        <h3>核心设计原则</h3>
+        <ul class="goal-list">
+          <li><strong>数据标准化：</strong>PCB、原理图、网表、BOM、约束统一为稳定的 JSON 模型，算法不直接依赖 EDA API。</li>
+          <li><strong>算法插件化：</strong>每个 Python 程序只负责「读数据 → 输出布局提案」，可独立运行、可对比。</li>
+          <li><strong>只读优先：</strong>数据读取默认只读；写操作必须显式确认，先预览后应用。</li>
+          <li><strong>安全回写：</strong>应用前自动备份/快照，支持一键撤销与逐项差异确认。</li>
+          <li><strong>约束先行：</strong>先定义「哪些不能动、哪些必须在左/右、哪些必须靠近」，再谈优化。</li>
+          <li><strong>人机协同：</strong>算法给建议，人保留最终决定权；支持锁定、手动调整、局部重算。</li>
+          <li><strong>可复现：</strong>记录输入快照、算法参数与输出，结果可回归对比。</li>
+        </ul>
+        <h3>当前边界</h3>
+        <p style="margin-top:8px;color:var(--dim);font-size:12.5px;">
+          现阶段已完成「数据读取 + 原理图分组 + 可视化」，尚未实现「统一数据导出、算法插件框架、布局优化、回写 EDA」。
+          路线图按依赖顺序分为 9 个阶段，先补齐中间件数据层与约束系统，再做布局/布线算法。
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="block">
+    <h2 class="section-title"><span class="dot"></span>目标架构与数据流 <small>从 EDA 到算法，再回到 EDA</small></h2>
+    <div class="arch">
+      <div class="arch-row">
+        <div class="arch-node accent">
+          <div class="n">01 · SOURCE</div>
+          <div class="t">嘉立创EDA 专业版</div>
+          <div class="d">原生 CLI / 编辑器会话<br>PCB · 原理图 · 网表<br>封装 · 焊盘 · 走线</div>
+        </div>
+        <div class="arch-arrow">→</div>
+        <div class="arch-node blue">
+          <div class="n">02 · MIDDLEWARE</div>
+          <div class="t">中间件数据层</div>
+          <div class="d">统一 JSON 模型<br>项目/板/图页/网络/约束<br>快照与版本</div>
+        </div>
+        <div class="arch-arrow">→</div>
+        <div class="arch-node">
+          <div class="n">03 · ALGORITHM LAB</div>
+          <div class="t">Python / AI 算法层</div>
+          <div class="d">分组 → 簇布局 → 优化<br>合法化 → 布线代理<br>多种算法插件</div>
+        </div>
+        <div class="arch-arrow">→</div>
+        <div class="arch-node">
+          <div class="n">04 · VALIDATE</div>
+          <div class="t">预览与评估</div>
+          <div class="d">可视化对比<br>HPWL / 交叉 / 重叠<br>约束检查 / DRC</div>
+        </div>
+        <div class="arch-arrow">→</div>
+        <div class="arch-node accent">
+          <div class="n">05 · WRITE-BACK</div>
+          <div class="t">安全回写</div>
+          <div class="d">dry-run 差异确认<br>备份 / 撤销<br>锁定件保护</div>
+        </div>
+      </div>
+      <div class="arch-note">
+        闭环：回写后再次读取真实 PCB，与提案对比校验；失败可回滚。原理图负责「逻辑关系与分组」，PCB 负责「物理位置与几何」，两者在中间件层通过位号 / 网络关联。
+      </div>
+    </div>
+  </section>
+
+  <section class="block">
+    <h2 class="section-title"><span class="dot"></span>迭代路线图 · TODO List <small>点击复选框标记完成，状态会保存在浏览器本地</small></h2>
+    <div class="toolbar">
+      <input class="search" id="search" type="search" placeholder="搜索任务、关键词、文件…（如：锁定、导出、回写、分组）" />
+      <div class="filters" id="filters">
+        <button class="fbtn active" data-filter="all">全部</button>
+        <button class="fbtn" data-filter="done">已完成</button>
+        <button class="fbtn" data-filter="doing">进行中</button>
+        <button class="fbtn" data-filter="todo">待开始</button>
+      </div>
+      <button class="tool-btn" id="toggle-all">展开全部详情</button>
+      <button class="tool-btn" id="reset-checks">重置勾选</button>
+    </div>
+    <div id="roadmap"></div>
+  </section>
+
+  <section class="next-box">
+    <h3>建议的下一步迭代顺序（先打通闭环，再优化算法）</h3>
+    <div class="next-grid">
+      <div class="next-item">
+        <div class="step">STEP 1 · P0</div>
+        <div class="t">统一数据导出：先让 Python 能拿到完整项目数据</div>
+        <div class="d">把 PCB（元件/焊盘/网络/板框）、原理图（图页/分组/网表）、BOM 与约束导出成稳定 JSON；这是所有算法插件的共同输入。</div>
+      </div>
+      <div class="next-item">
+        <div class="step">STEP 2 · P0</div>
+        <div class="t">约束系统：锁定件、左右/区域、keepout</div>
+        <div class="d">先把「大接插件不要动、某些器件放左边/右边、板框边界」变成可读可校验的规则，后续算法都围绕约束求解。</div>
+      </div>
+      <div class="next-item">
+        <div class="step">STEP 3 · P0</div>
+        <div class="t">算法插件接口 + 布局提案校验器</div>
+        <div class="d">定义 <code>place(input.json) → proposal.json</code>；校验坐标、旋转、重叠、板框与锁定约束，先接一个「不动/随机扰动」基线算法跑通闭环。</div>
+      </div>
+      <div class="next-item">
+        <div class="step">STEP 4 · P1</div>
+        <div class="t">指标与可视化对比</div>
+        <div class="d">计算 HPWL、总线长、飞线交叉、重叠面积、约束违反数；在界面并排对比原始布局 vs 提案布局。</div>
+      </div>
+      <div class="next-item">
+        <div class="step">STEP 5 · P1</div>
+        <div class="t">布局算法迭代：簇级 → 簇内 → 全局优化</div>
+        <div class="d">按原理图分组生成模块簇，先做簇级区域分配，再做力导向/模拟退火等簇内与全局优化，最后合法化去重叠。</div>
+      </div>
+      <div class="next-item">
+        <div class="step">STEP 6 · P2</div>
+        <div class="t">安全回写与布线实验</div>
+        <div class="d">在布局稳定后，实现 dry-run 预览、备份/撤销与批量回写；随后再做引脚交换、布线建议与 DRC 校验。</div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    文件：<code>roadmap.html</code> · 配套实现：<code>main.py</code> / <code>schematic_grouping.py</code> / <code>easyeda_client.py</code> / <code>pcb_model.py</code> / <code>pcb_render.py</code><br>
+    勾选状态仅保存在当前浏览器 localStorage；本页面不连接嘉立创EDA，仅作为路线图与进度看板。
+  </footer>
+</div>
+
+<script>
+const PHASES = [
+  {
+    id: "p1",
+    title: "阶段 1 · 数据接入与基础可视化",
+    goal: "把嘉立创EDA 的项目、PCB、原理图数据稳定读出来并显示，支持多 PCB 与多图页。",
+    tasks: [
+      {
+        id: "t01", title: "通过原生 CLI 连接嘉立创EDA，检测环境与会话", status: "done", priority: "P0",
+        desc: "自动探测 lceda-pro / easyeda-pro 与内置 cli-node.js，执行 doctor 与 session list，连接当前编辑器会话。",
+        detail: "已实现 EasyEDACli.detect()、doctor、session_list 与 invoke 封装；CLI 不可用时自动回退本地项目备份。",
+        files: "easyeda_client.py",
+        accept: "连接成功后能列出会话、读取数据，并在状态栏显示连接状态。"
+      },
+      {
+        id: "t02", title: "读取当前 PCB 几何：元件、焊盘、走线、过孔、网络、板框", status: "done", priority: "P0",
+        desc: "通过 pcb_* API 读取完整几何并统一转换为 mm、Y 向下坐标系。",
+        detail: "已读取元件位号/封装/坐标/旋转、焊盘形状与网络、走线、过孔、板框轮廓，并解析为 PcbBoard 模型。",
+        files: "easyeda_client.py · pcb_model.py",
+        accept: "能在右侧绘制 PCB，显示元件数、焊盘数、网络数、走线数。"
+      },
+      {
+        id: "t03", title: "读取项目信息：项目名、PCB 列表、原理图列表、图页", status: "done", priority: "P0",
+        desc: "连接后读取当前项目元数据，在左侧「项目视图」显示项目名、所有 PCB、原理图与图页数量。",
+        detail: "通过 dmt_Project / dmt_Pcb / dmt_Schematic API 读取；当前项目识别出 PCB2_2、PCB2_1 与 Schematic2_2、Schematic2_1 共 6 个图页。",
+        files: "schematic_grouping.py · main.py",
+        accept: "左侧显示项目信息，下拉框列出 PCB 与图页。"
+      },
+      {
+        id: "t04", title: "支持项目内多 PCB 选择与切换读取", status: "done", priority: "P0",
+        desc: "新增「PCB 文档」下拉框，可切换 PCB2_2 / PCB2_1，并分别读取对应布局。",
+        detail: "read_pro_pcb_cli 支持 pcb_uuid，先 openDocument 并 waitForDocumentReady 再读取；已实测 PCB2_2（109 元件/405 焊盘/92 网络）与 PCB2_1（167 元件/469 焊盘/91 网络）均可切换显示。",
+        files: "easyeda_client.py · main.py · pcb_model.py",
+        accept: "下拉框列出两个 PCB，切换后标题、元件数、画布同步更新。"
+      },
+      {
+        id: "t05", title: "本地项目备份读取与演示 / JSON 导入兜底", status: "done", priority: "P1",
+        desc: "CLI 不可用时读取 online-projects-backup 的 epru 源码；另支持导入 PCB JSON 与演示数据。",
+        detail: "已实现 list_backup_projects、read_project_backup、parse_epru_source、parse_any_json 与 make_demo_board。",
+        files: "easyeda_client.py",
+        accept: "断开 CLI 仍能查看最近备份项目；演示模式无需连接。"
+      },
+      {
+        id: "t06", title: "PCB 图交互：缩放、平移、点选高亮、网络筛选、导出 PNG", status: "done", priority: "P1",
+        desc: "右侧 PCB 画布支持滚轮缩放、拖动平移、点选元件/焊盘高亮、网络高亮与导出布局 PNG。",
+        detail: "Pillow 渲染元件封装、焊盘、走线、过孔、飞线与网格；点击命中测试可选中元件或网络，支持 F / +/- / Esc 快捷键。",
+        files: "pcb_render.py · main.py",
+        accept: "缩放平移流畅，点选能显示坐标与尺寸，导出 PNG 可用。"
+      },
+      {
+        id: "t07", title: "自动刷新：每 3 秒同步编辑器中的 PCB 修改", status: "done", priority: "P2",
+        desc: "CLI 模式下可开启自动刷新，保留当前缩放与高亮状态。",
+        detail: "通过 asyncio 轮询读取当前选中的 PCB；切换数据来源时自动停止。",
+        files: "main.py",
+        accept: "在嘉立创EDA 中移动元件后，查看器自动更新且视图不跳变。"
+      },
+      {
+        id: "t08", title: "读取原理图图页并渲染为 PNG", status: "done", priority: "P0",
+        desc: "使用 sch_Document.renderRegion 按图页渲染真实原理图，保留元件符号、连线与分区框。",
+        detail: "支持 P1/P4/P7/P2/P3/P8 任意图页，1600px 宽度输出；已实测 P1 渲染正常。",
+        files: "schematic_grouping.py · main.py",
+        accept: "切换到「电原理图」后右侧显示清晰原理图，切换图页可更新。"
+      },
+      {
+        id: "t09", title: "读取原理图图元：元件位置、功能分区框、标题文本、网表", status: "done", priority: "P0",
+        desc: "读取每页元件坐标、紫色虚线功能分区框、框标题文本，以及每个原理图独立的 JLCEDA 网表。",
+        detail: "通过 getElementsInRegion 快速读取任意图页；按矩形顶边条带查询标题文本；逐个原理图打开首个图页读取 netlist，解决不同原理图同名的位号（如 U1）冲突。",
+        files: "schematic_grouping.py",
+        accept: "能拿到每个元件的图页/坐标/网络，以及每个分区的标题。"
+      },
+      {
+        id: "t10", title: "原理图图页选择与导出 PNG", status: "done", priority: "P1",
+        desc: "左侧「原理图图页」下拉框切换图页，顶部下载按钮可导出当前原理图 PNG。",
+        detail: "已实现图页缓存、切换加载与 PNG 导出。",
+        files: "main.py",
+        accept: "切换图页后画布更新，导出文件与当前图页一致。"
+      }
+    ]
+  },
+  {
+    id: "p2",
+    title: "阶段 2 · 原理图理解与元器件分组",
+    goal: "根据原理图信息把相关元器件归到一起，为后续布局算法提供「模块簇」。",
+    tasks: [
+      {
+        id: "t11", title: "按功能分区框 + 标题自动归类元器件", status: "done", priority: "P0",
+        desc: "识别原理图中的紫色虚线分区框及其标题，把框内元器件归为同一功能组。",
+        detail: "已实现矩形包含判断（Y 向上坐标）、标题清洗与分组命名；当前项目共识别 55 个分组、277 个元器件。",
+        files: "schematic_grouping.py",
+        accept: "分组名称与原理图上的分区标题一致，框内元件不遗漏。"
+      },
+      {
+        id: "t12", title: "按信号网络连接强度兜底归组，排除电源 / 地网络", status: "done", priority: "P0",
+        desc: "对未落在任何分区框内的元器件，按共享信号网络数量与扇出加权，归入最相关的分组。",
+        detail: "已实现 is_global_net 过滤 GND/VCC/3V3/5V 等全局网络，按 1/(fanout-1) 加权评分。",
+        files: "schematic_grouping.py",
+        accept: "未分区元件不会丢失，且不会因为电源网络被错误归到不相关分组。"
+      },
+      {
+        id: "t13", title: "处理多部件位号与跨板重复位号", status: "done", priority: "P1",
+        desc: "多单元器件（U14/U2/U301）优先归入标题提到该位号的分区；不同原理图同名位号按原理图隔离。",
+        detail: "已解决本项目 U1 在 Schematic2_2 / Schematic2_1 中指向不同器件的问题；元数据按 (原理图, 位号) 分开保存。",
+        files: "schematic_grouping.py",
+        accept: "两块板的 U1 各自归入正确分组，属性不串。"
+      },
+      {
+        id: "t14", title: "分组结果 UI 展示、搜索与信号网络摘要", status: "done", priority: "P0",
+        desc: "左侧「元件 / 网络 / 分组」新增分组标签，显示图页、分组标题、数量、元件型号/封装与主要信号网络。",
+        detail: "支持关键词搜索过滤分组与元件，分组标题高亮，最多显示 12 个主要信号网络。",
+        files: "main.py",
+        accept: "切换到原理图视图后分组列表自动展开，可滚动、可搜索。"
+      },
+      {
+        id: "t15", title: "独立 Python 分组脚本（终端 / JSON / Markdown 导出）", status: "done", priority: "P0",
+        desc: "提供可直接运行的 schematic_grouping.py，支持 --schematic、--json、--md 参数。",
+        detail: "已实测终端输出 55 组；--json 输出结构化数据，--md 输出表格，方便后续算法脚本读取。",
+        files: "schematic_grouping.py",
+        accept: "运行 python schematic_grouping.py 可打印完整分组报告并导出文件。"
+      },
+      {
+        id: "t16", title: "分组结果在原理图 / PCB 图上高亮叠加", status: "todo", priority: "P0",
+        desc: "在原理图和 PCB 画布上按分组着色或显示分组包围盒，点选分组时联动高亮对应元件。",
+        detail: "当前分组只在左侧列表展示，尚未与画布联动；需要在 PCB 渲染层按 designator 映射分组颜色，并在原理图 PNG 上叠加分组框。",
+        files: "main.py · pcb_render.py",
+        accept: "点击分组时右侧对应元件/区域高亮；分组颜色图例可见。"
+      },
+      {
+        id: "t17", title: "分组间连接关系与相邻布局建议（组级拓扑）", status: "todo", priority: "P1",
+        desc: "统计分组之间共享的信号网络数量与权重，输出「哪些组应该相邻摆放」的组级图。",
+        detail: "可在现有 netlist 基础上构建组级邻接矩阵，导出 JSON/图，并作为簇级布局的输入；例如 USB-C 组靠近主控组、RS485 组靠近端子。",
+        files: "schematic_grouping.py",
+        accept: "输出每组的主要邻居分组及共享网络列表，可在界面查看。"
+      },
+      {
+        id: "t18", title: "分组规则可配置：自定义电源网络、阈值、标题清洗", status: "todo", priority: "P1",
+        desc: "把当前写死的电源网络正则、扇出阈值、标题拼接规则做成配置文件，适配不同项目。",
+        detail: "不同项目可能有 AGND、VREF、VBUS 等命名；需要支持用户自定义全局网络列表、信号网络最大扇出、分区标题优先规则。",
+        files: "schematic_grouping.py",
+        accept: "通过配置文件或命令行参数调整规则后，分组结果随之变化且可复现。"
+      },
+      {
+        id: "t19", title: "分组准确率评估与人工校正", status: "todo", priority: "P2",
+        desc: "允许人工拖拽/改派元件到其他分组，保存校正结果，并统计自动分组准确率。",
+        detail: "为算法提供评估基准：人工标注一批分组，比较自动分组与标注的一致率；后续调整算法时做回归。",
+        files: "main.py · schematic_grouping.py",
+        accept: "可手动改派元件并导出校正后的分组，能显示准确率指标。"
+      }
+    ]
+  },
+  {
+    id: "p3",
+    title: "阶段 3 · 中间件数据层（核心缺口）",
+    goal: "把嘉立创EDA 数据抽成稳定、可版本化的统一模型，让任何 Python 算法都能独立读取。",
+    tasks: [
+      {
+        id: "t20", title: "定义统一项目数据模型：Project / Board / Schematic / Net / Constraint", status: "doing", priority: "P0",
+        desc: "抽象出跨 PCB、原理图、网表、BOM 与约束的统一数据类，作为中间件对外的标准结构。",
+        detail: "目前已有 PcbBoard（PCB 几何）与 schematic_grouping 的数据类（ProjectInfo/SchComponent/ComponentGroup），但两者尚未合并为统一项目模型，也缺少约束与布局提案结构。",
+        files: "pcb_model.py · schematic_grouping.py",
+        accept: "存在一份可序列化为 JSON 的统一模型，覆盖项目/板/图页/元件/网络/分组/约束。"
+      },
+      {
+        id: "t21", title: "导出完整项目数据集 JSON（PCB + 原理图 + 网表 + BOM + 封装几何）", status: "todo", priority: "P0",
+        desc: "一条命令或按钮导出当前项目的完整数据包，供外部 Python 算法直接读取。",
+        detail: "当前仅分组结果可导出 JSON；PCB 几何、焊盘、走线、封装、原理图元件坐标、BOM 属性尚未打包。建议输出 project.json + 可选拆分为 pcb.json / schematic.json / netlist.json。",
+        files: "schematic_grouping.py · easyeda_client.py · main.py",
+        accept: "导出的 JSON 能被独立 Python 脚本读取并还原所有元件/网络/分组信息。"
+      },
+      {
+        id: "t22", title: "导出 BOM / 网络表 CSV / Excel", status: "todo", priority: "P1",
+        desc: "导出位号、型号、封装、数量、网络表等表格，方便人工核对与算法辅助。",
+        detail: "BOM 可按型号聚合数量；网络表列出网络名与连接位号/焊盘。",
+        files: "schematic_grouping.py",
+        accept: "导出的 CSV 可用 Excel 打开，位号与原理图/PCB 一致。"
+      },
+      {
+        id: "t23", title: "提供稳定的 Python 读取 API / CLI，供外部算法脚本调用", status: "doing", priority: "P0",
+        desc: "封装类似 load_project() / export_project() 的 Python API，算法脚本不需要直接写 JS。",
+        detail: "目前已有 schematic_grouping.py 的 analyze_schematic() 与 easyeda_client.py 的 read_pro_pcb_cli()，但缺少统一入口、项目导出函数与稳定文档；需要把 JS 交互细节全部封装在中间件内部。",
+        files: "schematic_grouping.py · easyeda_client.py",
+        accept: "外部脚本只需 import 一个模块即可拿到完整项目数据，不直接操作 CLI JS。"
+      },
+      {
+        id: "t24", title: "数据快照与版本：读取时间、项目哈希、变更记录", status: "todo", priority: "P1",
+        desc: "每次读取/导出保存快照，记录项目名、时间、PCB/原理图数量与内容哈希。",
+        detail: "用于算法实验复现、回写前备份以及比较不同时间的布局差异。",
+        files: "easyeda_client.py · 新模块",
+        accept: "可列出历史快照，能比较两个快照的元件位置差异。"
+      },
+      {
+        id: "t25", title: "数据校验：坐标单位、位号映射、网表一致性", status: "todo", priority: "P1",
+        desc: "校验 mil→mm 转换、PCB 与原理图位号对应、网络名称一致性，发现异常时给出明确警告。",
+        detail: "当前已发现并修复跨原理图同名位号 U1 的元数据串用问题；需要系统化校验与报告，避免算法吃到脏数据。",
+        files: "schematic_grouping.py · easyeda_client.py",
+        accept: "导出前运行校验并输出报告；关键不一致会阻止或提示。"
+      }
+    ]
+  },
+  {
+    id: "p4",
+    title: "阶段 4 · 算法实验平台",
+    goal: "让不同 Python / AI 算法以统一插件方式接入，输出可校验的布局提案，并可对比结果。",
+    tasks: [
+      {
+        id: "t26", title: "算法插件接口：输入项目数据集，输出布局提案 JSON", status: "todo", priority: "P0",
+        desc: "定义 place(input_data) 或命令行协议：算法读取统一数据集，输出每个位号的目标坐标、旋转与锁定状态。",
+        detail: "建议提案格式：{version, board_uuid, moves:[{designator, x, y, rotation, locked}], meta:{algorithm, params}}；算法不直接操作 EDA。",
+        files: "新模块 algorithms/ · schema",
+        accept: "任意符合协议的 Python 脚本都能被平台运行并产出提案。"
+      },
+      {
+        id: "t27", title: "布局提案格式与校验器：坐标、旋转、重叠、板框、锁定", status: "todo", priority: "P0",
+        desc: "对算法输出做合法性检查，防止重叠、越界、移动锁定件、旋转非法等问题。",
+        detail: "需要利用元件包围盒/焊盘几何做碰撞检测，支持板框边界与 keepout；校验失败给出具体元件与原因。",
+        files: "新模块 proposal_validator.py",
+        accept: "非法提案能被拒绝并列出冲突项；合法提案通过并生成差异列表。"
+      },
+      {
+        id: "t28", title: "算法运行器：超时、日志、异常隔离、进度显示", status: "todo", priority: "P1",
+        desc: "在界面或 CLI 中运行指定算法脚本，捕获日志与错误，限制运行时间，不影响主程序。",
+        detail: "可用子进程运行外部 Python 脚本，传入数据集路径与输出路径；界面显示进度/日志/耗时。",
+        files: "新模块 algorithm_runner.py · main.py",
+        accept: "算法异常不会导致查看器崩溃，能看到完整日志与失败原因。"
+      },
+      {
+        id: "t29", title: "内置示例算法集：不动、随机扰动、贪心交换、力导向", status: "todo", priority: "P0",
+        desc: "先提供几个简单基线算法，用于验证数据链路、校验器与指标是否工作。",
+        detail: "「不动」作为零基线；「随机扰动」测试校验器；「贪心交换」按线长下降移动；「力导向」按连接关系聚拢。",
+        files: "algorithms/",
+        accept: "每个示例算法都能输出合法提案并生成对比指标。"
+      },
+      {
+        id: "t30", title: "实验记录与 A/B 对比：指标、参数、结果快照", status: "todo", priority: "P1",
+        desc: "记录每次算法运行的输入快照、参数、输出与指标，支持多次实验并排比较。",
+        detail: "保存到本地 experiments/ 目录；界面可查看历史实验并选择两个结果对比。",
+        files: "新模块 experiment_store.py · main.py",
+        accept: "能回放历史实验，并排显示两次实验的指标与布局差异。"
+      },
+      {
+        id: "t31", title: "AI / LLM 辅助生成布局策略脚本的接入点", status: "todo", priority: "P2",
+        desc: "允许把 AI 生成的 Python 算法脚本放进插件目录，通过同一接口运行、校验与评估。",
+        detail: "重点不是让 AI 直接操作 EDA，而是让 AI 产出可审查的算法脚本；平台负责沙盒运行、结果校验与人工确认。",
+        files: "algorithms/ · algorithm_runner.py",
+        accept: "AI 生成的脚本经校验后可运行并产出可对比的布局提案。"
+      }
+    ]
+  },
+  {
+    id: "p5",
+    title: "阶段 5 · 布局约束与工程规则",
+    goal: "把「哪些不能动、哪些放左边/右边、哪些必须靠近」变成可配置、可校验的约束。",
+    tasks: [
+      {
+        id: "t32", title: "锁定 / 固定器件：大接插件、连接器、安装孔、已有固定件", status: "todo", priority: "P0",
+        desc: "支持按位号、封装、属性或人工点选锁定器件，锁定件在算法中坐标与旋转不可改变。",
+        detail: "你特别提到大接头/接插件不要动；应支持从封装/位号规则（如 J*、CN*、P*）批量锁定，也支持逐个锁定。",
+        files: "新模块 constraints.py · main.py",
+        accept: "锁定件在提案校验中禁止移动；算法输出若移动锁定件会被拒绝。"
+      },
+      {
+        id: "t33", title: "位置区域约束：指定放在左侧 / 右侧 / 上 / 下 / 自定义区域", status: "todo", priority: "P0",
+        desc: "支持给元器件或分组指定目标区域（左/右/上/下或矩形坐标），算法必须满足。",
+        detail: "例如接口器件放板边、电源放左侧、模拟区放右侧；区域约束可与分组绑定。",
+        files: "constraints.py",
+        accept: "可配置左右/区域约束并在校验与可视化中体现。"
+      },
+      {
+        id: "t34", title: "禁止移动 / 禁止放置区域（keepout）与板框内边距", status: "todo", priority: "P0",
+        desc: "支持板框边界、安装孔、禁布区等，防止元件越界或落入禁止区域。",
+        detail: "需要结合板框轮廓与器件包围盒计算；支持内边距与自定义矩形禁布区。",
+        files: "constraints.py",
+        accept: "越界或落入 keepout 的提案被校验器拒绝并标出位置。"
+      },
+      {
+        id: "t35", title: "旋转 / 层 / 朝向约束与连接器出线方向", status: "todo", priority: "P1",
+        desc: "限制某些器件的旋转角度、所在层或朝向（如连接器开口朝板外）。",
+        detail: "支持允许角度集合、层限制、连接器方向约束；算法优化时可旋转但必须在允许集合内。",
+        files: "constraints.py",
+        accept: "违反旋转/层/朝向约束的提案被拒绝；可视化显示朝向。"
+      },
+      {
+        id: "t36", title: "相对位置规则：去耦靠近芯片、晶振靠近 MCU、接口靠边", status: "todo", priority: "P1",
+        desc: "支持「A 必须靠近 B（距离上限）」与「A 必须在 B 的某方向」等相对约束。",
+        detail: "可从分组与网络自动推断候选规则（如去耦电容与主控同组、晶振与 MCU 同组），也支持手动配置。",
+        files: "constraints.py",
+        accept: "可配置距离/方向规则并在评估中统计违反数。"
+      },
+      {
+        id: "t37", title: "工程规则：大电流、热、高压、隔离间距", status: "todo", priority: "P2",
+        desc: "为电源、功率、高压/隔离区域增加间距与分组规则，避免算法只优化线长忽略工程要求。",
+        detail: "先做可配置的间距/区域规则，后续可接入 DRC 规则；不是所有项目都需要，按需启用。",
+        files: "constraints.py",
+        accept: "规则可开关，违反时在评估报告中列出。"
+      },
+      {
+        id: "t38", title: "约束冲突检测与可视化提示", status: "todo", priority: "P1",
+        desc: "检测互相矛盾的约束（如同时要求放左和放右、锁定但要求移动），在界面高亮提示。",
+        detail: "约束求解前先做冲突检查，避免算法无解或静默失败。",
+        files: "constraints.py · main.py",
+        accept: "存在冲突时给出明确提示与冲突项列表。"
+      }
+    ]
+  },
+  {
+    id: "p6",
+    title: "阶段 6 · 布局算法迭代（核心目标）",
+    goal: "从分组模块簇出发，逐步生成合法、线短、交叉少、满足工程约束的 PCB 布局。",
+    tasks: [
+      {
+        id: "t39", title: "步骤 1：按分组 / 网络生成布局模块簇", status: "doing", priority: "P0",
+        desc: "把原理图分组结果映射为 PCB 布局模块簇，形成算法的初始功能块划分。",
+        detail: "原理图分组已完成（55 组 / 277 元件）；但尚未映射到具体 PCB（PCB2_2 109 元件、PCB2_1 167 元件）并处理跨图页/跨板位号映射与未分组件，也未计算簇的尺寸与引脚朝向。",
+        files: "schematic_grouping.py · 新模块 placement/",
+        accept: "针对选中的 PCB 输出模块簇列表（含元件、簇尺寸、簇间连接权重）。"
+      },
+      {
+        id: "t40", title: "步骤 2：簇级布局：模块区域分配与相邻关系", status: "todo", priority: "P0",
+        desc: "先决定每个模块簇放在板子的哪个区域，让连接紧密的簇相邻，接口簇靠边。",
+        detail: "输入组级邻接图、簇尺寸、固定件/区域约束；可用图划分/力导向/整数规划/启发式分配区域，避免大簇放不下。",
+        files: "placement/cluster_layout.py",
+        accept: "输出簇级区域分配且无重叠，满足锁定/左右/靠边约束，组间连线代价下降。"
+      },
+      {
+        id: "t41", title: "步骤 3：簇内初始布局：力导向 / 谱方法 / 中心扩散", status: "todo", priority: "P0",
+        desc: "在每个簇内部，根据网络连接把相关器件拉近，生成初始坐标。",
+        detail: "可把器件看作节点、信号网络看作弹簧；大器件/固定件作为锚点；输出初始坐标与旋转，后续再合法化。",
+        files: "placement/initial_layout.py",
+        accept: "簇内布局无明显远离连接对象的情况，初始 HPWL 优于随机/原始布局。"
+      },
+      {
+        id: "t42", title: "步骤 4：全局优化：模拟退火 / 遗传 / 强化学习等", status: "todo", priority: "P0",
+        desc: "在初始布局基础上，用不同优化算法搜索更低成本布局，支持多算法 A/B 对比。",
+        detail: "成本函数可包含 HPWL、交叉数、重叠惩罚、约束违反惩罚、移动距离、热/电流等；支持交换、移动、旋转邻域；保持插件化以便持续试新算法。",
+        files: "placement/optimizers/",
+        accept: "同一数据集上可运行至少两种优化算法并输出可比较的指标。"
+      },
+      {
+        id: "t43", title: "步骤 5：合法化：去重叠、板框内、满足约束", status: "todo", priority: "P0",
+        desc: "把优化后的坐标调整为无重叠、在板框内、锁定件不动、满足区域约束的合法布局。",
+        detail: "可用推挤/最小位移/局部搜索合法化；若无法满足约束则给出冲突原因或回退到最近合法解。",
+        files: "placement/legalizer.py",
+        accept: "输出布局通过校验器（无重叠、无越界、约束违反为 0 或有明确报告）。"
+      },
+      {
+        id: "t44", title: "步骤 6：走线长度 / 交叉 / 拥塞代理评估", status: "todo", priority: "P0",
+        desc: "在真正布线前，用飞线/网格拥塞代理评估布局质量，指导优化方向。",
+        detail: "可计算 HPWL、按网络最小生成树线长、飞线交叉数、区域拥塞热力图；后续可接真实布线器验证。",
+        files: "placement/metrics.py",
+        accept: "每个提案输出指标 JSON 与可视化热力图/飞线图。"
+      },
+      {
+        id: "t45", title: "步骤 7：旋转与引脚交换优化", status: "todo", priority: "P1",
+        desc: "在位置基本确定后，优化器件旋转方向与可交换引脚/门，进一步缩短线长、减少交叉。",
+        detail: "需结合焊盘位置与网络；可先做器件旋转优化，再做电阻/电容等对称器件的引脚交换，复杂芯片引脚交换需谨慎。",
+        files: "placement/rotation_pin_swap.py",
+        accept: "旋转/引脚交换后线长或交叉指标改善，且不违反约束。"
+      },
+      {
+        id: "t46", title: "步骤 8：收敛策略、多算法对比与自动选优", status: "todo", priority: "P1",
+        desc: "管理多种算法/参数的运行，自动选优并保留人工选择入口。",
+        detail: "按指标加权评分（可配置权重），保留 Pareto 前沿或 Top-N 提案；避免只追求线长忽略可制造性。",
+        files: "placement/optimizers/ · main.py",
+        accept: "可一键运行多算法并给出排名与推荐布局，人工可改选。"
+      }
+    ]
+  },
+  {
+    id: "p7",
+    title: "阶段 7 · 评估与对比可视化",
+    goal: "让每次算法迭代都有量化指标和直观对比，避免「看起来差不多」。",
+    tasks: [
+      {
+        id: "t47", title: "布局指标面板：HPWL、总线长、交叉、重叠、移动距离、约束违反", status: "todo", priority: "P0",
+        desc: "为原始布局与每个提案计算统一指标，形成可比较的分数。",
+        detail: "建议指标：HPWL、信号网络总线长、飞线交叉数、元件重叠面积/对数、越界/keepout 违反数、锁定件移动数、总移动距离、约束违反数。",
+        files: "placement/metrics.py · main.py",
+        accept: "指标面板显示原始 vs 提案的对比，数值与图形一致。"
+      },
+      {
+        id: "t48", title: "布局前后并排 / 叠加 / 热力图对比", status: "todo", priority: "P1",
+        desc: "在界面中对比原始布局与提案布局，支持叠加显示移动轨迹与拥塞热力图。",
+        detail: "可在现有 PCB 渲染器上增加「提案预览」图层：半透明显示目标位置、箭头显示移动方向、红色显示冲突。",
+        files: "main.py · pcb_render.py",
+        accept: "能切换原始/提案/叠加视图，直观看到元件移动与连线变化。"
+      },
+      {
+        id: "t49", title: "自动生成评估报告（HTML / JSON）", status: "todo", priority: "P1",
+        desc: "每次实验生成独立报告，包含输入快照、算法参数、指标、对比图与结论。",
+        detail: "可复用当前 HTML 报告风格，输出可分享的离线报告。",
+        files: "新模块 report.py",
+        accept: "运行实验后可打开 HTML 报告查看全部指标与对比图。"
+      },
+      {
+        id: "t50", title: "基准用例库与回归评分", status: "todo", priority: "P2",
+        desc: "保存若干典型板子/布局用例与期望指标，算法改动后自动回归，防止变差。",
+        detail: "包括当前项目两块 PCB（PCB2_2 / PCB2_1）以及后续其他项目；记录基线分数。",
+        files: "tests/ · experiments/",
+        accept: "一键跑回归并输出通过/退化的用例列表。"
+      }
+    ]
+  },
+  {
+    id: "p8",
+    title: "阶段 8 · 与嘉立创EDA 的回写交互",
+    goal: "把经过验证的布局安全应用到嘉立创EDA，支持预览、备份、撤销与校验。",
+    tasks: [
+      {
+        id: "t51", title: "调研并封装写操作 API：移动 / 旋转元件、批量事务", status: "todo", priority: "P0",
+        desc: "确认嘉立创EDA Pro API 修改元件坐标/旋转的接口与限制，封装为只处理「布局提案」的写操作模块。",
+        detail: "需要调研 pcb_PrimitiveComponent 的 setter / 事务接口；优先使用官方 API，避免直接改文件；写入前校验提案合法性。",
+        files: "easyeda_client.py · 新模块 eda_writer.py",
+        accept: "能把单个元件移动到指定坐标/旋转并读回验证；批量事务可用。"
+      },
+      {
+        id: "t52", title: "dry-run 预演与差异确认", status: "todo", priority: "P0",
+        desc: "回写前先展示将要修改的元件列表（原坐标→新坐标、旋转变化），用户确认后才真正应用。",
+        detail: "支持按元件勾选/取消、按分组应用；差异列表高亮锁定件保护与约束违反项。",
+        files: "main.py · eda_writer.py",
+        accept: "未确认前不修改 EDA；确认后只应用勾选项。"
+      },
+      {
+        id: "t53", title: "应用前自动备份 / 快照与一键撤销", status: "todo", priority: "P0",
+        desc: "每次回写前保存当前布局快照，支持一键恢复（撤销）到回写前状态。",
+        detail: "快照包含元件坐标/旋转/层；撤销也通过写操作 API 批量恢复，并校验恢复结果。",
+        files: "eda_writer.py · 快照模块",
+        accept: "回写后可一键撤销并读回验证与原布局一致。"
+      },
+      {
+        id: "t54", title: "锁定器件保护与二次确认", status: "todo", priority: "P0",
+        desc: "回写模块强制检查锁定件/固定件，任何移动锁定件的提案都被阻止，并要求二次确认。",
+        detail: "与约束系统共用锁定列表；即使算法输出错误，也不允许修改锁定件。",
+        files: "eda_writer.py · constraints.py",
+        accept: "锁定件不会被移动；尝试移动时明确报错并阻止。"
+      },
+      {
+        id: "t55", title: "回写后读取校验：位置、网络、DRC", status: "todo", priority: "P0",
+        desc: "回写完成后重新读取 PCB，核对元件位置/旋转与网络连接，并尽可能运行 DRC 检查。",
+        detail: "对比回写前提案与实际读取结果；若不一致给出报告与重试/回滚建议。",
+        files: "eda_writer.py · main.py",
+        accept: "回写后自动校验并显示通过/差异报告。"
+      }
+    ]
+  },
+  {
+    id: "p9",
+    title: "阶段 9 · 连线 / 布线算法与工程化",
+    goal: "在布局基础上进一步优化连线与走线，并把整个平台做成可测试、可扩展的工程。",
+    tasks: [
+      {
+        id: "t56", title: "飞线 / 连接关系导出与分组连线图", status: "doing", priority: "P0",
+        desc: "把网络连接与飞线数据导出给算法，并在界面上显示分组级/网络级连线。",
+        detail: "PCB 画布已有飞线显示；尚缺结构化导出（每个网络的焊盘/元件列表、飞线边）与分组连线图。",
+        files: "pcb_render.py · pcb_model.py · 导出模块",
+        accept: "导出的连接数据可被外部脚本读取，并能在界面查看分组连线。"
+      },
+      {
+        id: "t57", title: "引脚交换 / 网络重排建议", status: "todo", priority: "P1",
+        desc: "在布局固定后，建议可交换引脚、门电路或网络分配，减少绕线与交叉。",
+        detail: "先处理无源对称器件（电阻、电容）与可交换门；复杂芯片需人工确认。",
+        files: "placement/pin_swap.py",
+        accept: "输出可交换建议列表与预期收益，人工确认后再应用。"
+      },
+      {
+        id: "t58", title: "布线算法实验：A* / 迷宫 / 拓扑 / 通道布线", status: "todo", priority: "P2",
+        desc: "在布局与约束稳定后，试验自动布线或半自动布线算法，先做飞线级/单层验证。",
+        detail: "可先用网格 A* 或拓扑布线验证思路，再考虑多层过孔与 DRC；嘉立创EDA 自带布线器可作为对照基线。",
+        files: "routing/",
+        accept: "能在测试板上生成无短路走线或给出布线建议，并与 EDA 布线对比。"
+      },
+      {
+        id: "t59", title: "布线结果回写与 DRC 校验", status: "todo", priority: "P2",
+        desc: "把验证通过的走线/过孔写回嘉立创EDA，并做短路/间距/连接性检查。",
+        detail: "写回前必须 dry-run + 备份；写回后校验网络连接与 DRC。",
+        files: "eda_writer.py · routing/",
+        accept: "回写后网络连接正确，DRC 通过或明确列出剩余问题。"
+      },
+      {
+        id: "t60", title: "单元测试与回归数据集", status: "todo", priority: "P1",
+        desc: "为解析、分组、约束、校验器、指标计算写单元测试，并准备回归用例。",
+        detail: "优先覆盖：坐标转换、跨原理图同位号、分组结果、提案校验边界条件、锁定件保护。",
+        files: "tests/",
+        accept: "运行 pytest 全部通过；关键改动不会破坏既有解析/分组结果。"
+      },
+      {
+        id: "t61", title: "性能优化：大板、1000+ 元件、多板并行", status: "todo", priority: "P2",
+        desc: "优化数据读取、渲染与算法运行性能，支持更复杂项目。",
+        detail: "按需做缓存、增量刷新、矢量渲染、算法多进程/多线程；当前项目 167 元件响应正常，需提前规划扩展。",
+        files: "全项目",
+        accept: "1000+ 元件板子读取/渲染/分组在可接受时间内完成，界面不卡死。"
+      },
+      {
+        id: "t62", title: "文档、权限与安全：只读默认、写操作确认、使用指南", status: "doing", priority: "P1",
+        desc: "明确数据读取与写回权限边界，完善 README / 使用说明与算法接入文档。",
+        detail: "当前已更新 README 说明原理图查看与分组；待补：算法插件协议文档、回写安全流程、备份/撤销说明。",
+        files: "README.md · docs/",
+        accept: "新用户能按文档完成连接、导出、算法运行与安全回写。"
+      }
+    ]
+  }
+];
+
+const STORAGE_KEY = "jlc-eda-roadmap-checks-v1";
+const state = { filter: "all", search: "" };
+
+function loadChecks() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") || {};
+  } catch (e) { return {}; }
+}
+function saveChecks(checks) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(checks)); } catch (e) {}
+}
+let checks = loadChecks();
+
+const roadmapEl = document.getElementById("roadmap");
+
+function statusLabel(baseStatus, checked) {
+  if (checked) return "done";
+  return baseStatus === "done" ? "todo" : baseStatus;
+}
+
+function isChecked(t) {
+  if (Object.prototype.hasOwnProperty.call(checks, t.id)) return !!checks[t.id];
+  return t.status === "done";
+}
+
+function render() {
+  roadmapEl.innerHTML = "";
+  let total = 0, doneCount = 0, doingCount = 0, todoCount = 0;
+
+  PHASES.forEach((phase, pIdx) => {
+    const phaseEl = document.createElement("div");
+    phaseEl.className = "phase";
+    phaseEl.dataset.phase = phase.id;
+
+    let pTotal = 0, pDone = 0;
+    phase.tasks.forEach(t => {
+      pTotal++;
+      const checked = isChecked(t);
+      const st = statusLabel(t.status, checked);
+      if (st === "done") pDone++;
+    });
+
+    const head = document.createElement("div");
+    head.className = "phase-head";
+    head.innerHTML = `
+      <div class="phase-num">${String(pIdx + 1).padStart(2, "0")}</div>
+      <div class="phase-info">
+        <h3>${phase.title}</h3>
+        <p>${phase.goal}</p>
+      </div>
+      <div class="phase-meta">
+        <div class="mini-bar"><i style="width:${pTotal ? Math.round(pDone / pTotal * 100) : 0}%"></i></div>
+        <span class="phase-count">${pDone} / ${pTotal}</span>
+        <span class="caret">▾</span>
+      </div>
+    `;
+    head.addEventListener("click", () => phaseEl.classList.toggle("collapsed"));
+    phaseEl.appendChild(head);
+
+    const tasksEl = document.createElement("div");
+    tasksEl.className = "tasks";
+
+    phase.tasks.forEach(t => {
+      total++;
+      const checked = isChecked(t);
+      const st = statusLabel(t.status, checked);
+      if (st === "done") doneCount++;
+      else if (st === "doing") doingCount++;
+      else todoCount++;
+
+      const taskEl = document.createElement("div");
+      taskEl.className = "task" + (checked ? " done" : "");
+      taskEl.dataset.id = t.id;
+      taskEl.dataset.status = st;
+      taskEl.dataset.search = (t.title + " " + t.desc + " " + (t.detail || "") + " " + (t.files || "")).toLowerCase();
+
+      const badgeClass = st === "done" ? "done" : (st === "doing" ? "doing" : "todo");
+      const badgeText = st === "done" ? "已完成" : (st === "doing" ? "进行中" : "待开始");
+      const prioClass = t.priority.toLowerCase();
+
+      taskEl.innerHTML = `
+        <div class="cb-wrap">
+          <input class="cb" type="checkbox" ${checked ? "checked" : ""} aria-label="${t.title}" />
+        </div>
+        <div class="task-main">
+          <div class="task-top">
+            <span class="task-title">${t.title}</span>
+            <span class="badge ${badgeClass}">${badgeText}</span>
+            <span class="badge ${prioClass}">${t.priority}</span>
+          </div>
+          <p class="task-desc">${t.desc}</p>
+          <details class="more">
+            <summary>详细信息与验收标准</summary>
+            <div class="more-body">
+              <b>说明：</b>${t.detail || "暂无"}
+              ${t.files ? `<div class="meta-line">涉及文件：<code>${t.files}</code></div>` : ""}
+              ${t.accept ? `<div class="meta-line">验收：${t.accept}</div>` : ""}
+            </div>
+          </details>
+        </div>
+      `;
+
+      const cb = taskEl.querySelector("input.cb");
+      cb.addEventListener("change", () => {
+        checks[t.id] = cb.checked;
+        saveChecks(checks);
+        updateTaskDom(taskEl, t, cb.checked);
+        updateStats();
+        applyFilters();
+      });
+
+      tasksEl.appendChild(taskEl);
+    });
+
+    phaseEl.appendChild(tasksEl);
+    roadmapEl.appendChild(phaseEl);
+  });
+
+  updateStats();
+  applyFilters();
+}
+
+function updateTaskDom(taskEl, t, checked) {
+  const st = statusLabel(t.status, checked);
+  taskEl.classList.toggle("done", checked);
+  taskEl.dataset.status = st;
+  const badge = taskEl.querySelector(".task-top .badge");
+  if (badge) {
+    badge.className = "badge " + (st === "done" ? "done" : (st === "doing" ? "doing" : "todo"));
+    badge.textContent = st === "done" ? "已完成" : (st === "doing" ? "进行中" : "待开始");
+  }
+}
+
+function updateStats() {
+  let total = 0, done = 0, doing = 0, todo = 0;
+  document.querySelectorAll(".task").forEach(el => {
+    total++;
+    const st = el.dataset.status;
+    if (st === "done") done++;
+    else if (st === "doing") doing++;
+    else todo++;
+  });
+  document.getElementById("stat-total").textContent = total;
+  document.getElementById("stat-done").textContent = done;
+  document.getElementById("stat-doing").textContent = doing;
+  document.getElementById("stat-todo").textContent = todo;
+  const pct = total ? Math.round(done / total * 100) : 0;
+  document.getElementById("progress-text").textContent = pct + "%";
+  document.getElementById("progress-fill").style.width = pct + "%";
+}
+
+function applyFilters() {
+  const q = state.search.trim().toLowerCase();
+  document.querySelectorAll(".phase").forEach(phaseEl => {
+    let visibleCount = 0;
+    phaseEl.querySelectorAll(".task").forEach(el => {
+      const statusOk = state.filter === "all" || el.dataset.status === state.filter;
+      const searchOk = !q || el.dataset.search.includes(q);
+      const show = statusOk && searchOk;
+      el.classList.toggle("hidden", !show);
+      if (show) visibleCount++;
+    });
+    phaseEl.style.display = visibleCount ? "" : "none";
+  });
+}
+
+document.getElementById("filters").addEventListener("click", e => {
+  const btn = e.target.closest(".fbtn");
+  if (!btn) return;
+  document.querySelectorAll(".fbtn").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  state.filter = btn.dataset.filter;
+  applyFilters();
+});
+
+document.getElementById("search").addEventListener("input", e => {
+  state.search = e.target.value || "";
+  applyFilters();
+});
+
+let allDetailsOpen = false;
+document.getElementById("toggle-all").addEventListener("click", e => {
+  allDetailsOpen = !allDetailsOpen;
+  document.querySelectorAll("details.more").forEach(d => { d.open = allDetailsOpen; });
+  e.target.textContent = allDetailsOpen ? "收起全部详情" : "展开全部详情";
+});
+
+document.getElementById("reset-checks").addEventListener("click", () => {
+  if (!confirm("确定要重置所有勾选状态吗？将恢复为路线图默认进度。")) return;
+  checks = {};
+  saveChecks(checks);
+  render();
+});
+
+render();
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # flet-easyeda — 嘉立创EDA PCB 布局查看器
 
-基于 Flet 的 PCB 布局可视化工具：通过嘉立创EDA 专业版自带 CLI 读取当前项目的 PCB，在右侧显示元件封装、焊盘、走线、过孔和网络飞线，并列出每个元件的位置与尺寸（mm）。
+基于 Flet 的 PCB 布局可视化工具：通过嘉立创EDA 专业版自带 CLI 读取当前项目信息与 PCB，可在「显示内容」中选择查看 **PCB 图** 或 **电原理图**。PCB 图显示元件封装、焊盘、走线、过孔和网络飞线；电原理图显示图页渲染结果，并按功能分区框与连线关系把相关元器件分组，方便后期布局时把有连线的元器件放在一起。
 
 ## 安装与运行
 
@@ -51,6 +51,22 @@ easyeda-pro session close --session <ID> --destroy          # 用完关闭 CLI �
 > CLI 通过本地命名管道 `\\.\pipe\<端点名>` 与编辑器通信（端点名 = 应用名去空格 + sha256(userData 目录)[:8]）。
 > 若管道不可访问或客户端未运行，应用会**自动改读本地项目备份**并在状态栏说明。
 
+## 原理图查看与元器件分组
+
+连接 CLI 后，左侧「项目视图」会读取当前项目名称、PCB、原理图与图页信息：
+
+- 「显示内容」选择 **电原理图**，右侧通过 `sch_Document.renderRegion` 渲染当前图页 PNG；
+- 「原理图图页」可切换 `P1 / P4 / P7 / P2 / P3 / P8` 等图页；
+- 左侧「元件 / 网络 / 分组」切到 **分组** 标签，可查看按原理图功能分区框（紫色虚线框及标题）归类的元器件，以及分区内的主要信号网络；未落在分区框内的元器件会按网络连接强度自动归入最相关的分组。
+
+也可以直接运行独立的 Python 程序，在终端输出分组或导出 JSON / Markdown：
+
+```bash
+python schematic_grouping.py
+python schematic_grouping.py --json groups.json --md groups.md
+python schematic_grouping.py --schematic Schematic2_1
+```
+
 ## 其他数据来源
 
 - **导入 PCB JSON 文件**：支持导入嘉立创EDA 专业版读取结果 JSON；
@@ -96,5 +112,6 @@ MCP 客户端配置示例：
 | `easyeda_client.py` | 嘉立创EDA 原生 CLI 调用、本地项目备份解析、JSON 解析与演示数据 |
 | `pcb_model.py` | 统一 PCB 数据模型（mm、Y 向下）与飞线计算 |
 | `pcb_render.py` | Pillow 绘制元件、焊盘、走线、网络与命中测试 |
+| `schematic_grouping.py` | 读取原理图图页/网表，按功能分区框与网络连接对元器件分组（可独立运行） |
 
 > 元件尺寸由焊盘与丝印几何计算得到包围盒（EasyEDA Pro 扩展 API 未直接提供元件包围盒接口）。

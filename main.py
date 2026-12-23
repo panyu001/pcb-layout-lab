@@ -25,6 +25,14 @@ from easyeda_client import (
 )
 from pcb_model import PcbBoard, net_color
 from pcb_render import BG, RenderOptions, Viewport, fit_viewport, render_board
+from schematic_grouping import (
+    ComponentGroup,
+    ProjectInfo,
+    SchematicPage,
+    analyze_schematic,
+    read_project_info,
+    render_schematic_page,
+)
 
 
 def _blank_png() -> bytes:
@@ -51,6 +59,12 @@ class PcbViewerApp:
         self.canvas_w = 960
         self.canvas_h = 640
         self.logs: list[str] = []
+        # 原理图与元器件分组状态
+        self.project_info: ProjectInfo | None = None
+        self.schematic_groups: list[ComponentGroup] = []
+        self.schematic_page_images: dict[str, bytes] = {}
+        self.schematic_groups_loaded = False
+        self.current_schematic_png: bytes | None = None
 
         self._build_ui()
         page.run_task(self._initial_load)
@@ -107,6 +121,37 @@ class PcbViewerApp:
             "直接调用嘉立创EDA 专业版自带的 CLI：点击「连接 CLI」即可读取当前 PCB 并更新元器件信息。",
             size=11, color="#8FA4B8", selectable=True,
         )
+        self.view_mode = ft.Dropdown(
+            label="显示内容",
+            value="pcb",
+            color="#E6F4FA",
+            options=[
+                ft.DropdownOption(key="pcb", text="PCB 图"),
+                ft.DropdownOption(key="schematic", text="电原理图"),
+            ],
+            on_select=self._on_view_mode_change,
+        )
+        self.pcb_selector = ft.Dropdown(
+            label="PCB 文档",
+            value="",
+            color="#E6F4FA",
+            dense=True,
+            options=[],
+            on_select=self._on_pcb_change,
+        )
+        self.schematic_page_selector = ft.Dropdown(
+            label="原理图图页",
+            value="",
+            color="#E6F4FA",
+            dense=True,
+            options=[],
+            on_select=self._on_schematic_page_change,
+            visible=False,
+        )
+        self.btn_refresh_schematic = ft.OutlinedButton(
+            "刷新原理图", icon=ft.Icons.REFRESH, on_click=self._on_refresh_schematic, visible=False,
+        )
+        self.project_info_text = ft.Text("项目信息：未读取", size=11, color="#8FA4B8", selectable=True)
 
         self.chk_components = ft.Checkbox(label="元件封装", value=True, on_change=self._on_option_change)
         self.chk_pads = ft.Checkbox(label="焊盘/过孔", value=True, on_change=self._on_option_change)
@@ -129,13 +174,15 @@ class PcbViewerApp:
         self.zoom_text = ft.Text("100%", size=11, color="#8FA4B8")
 
         self.search = ft.TextField(
-            label="筛选位号 / 封装", color="#E6F4FA", dense=True, on_change=lambda e: self._build_lists(),
+            label="筛选位号 / 封装 / 分组", color="#E6F4FA", dense=True, on_change=lambda e: self._on_search_change(),
         )
         self.component_list = ft.Column(scroll=ft.ScrollMode.ADAPTIVE, spacing=2)
         self.net_list = ft.Column(scroll=ft.ScrollMode.ADAPTIVE, spacing=2)
+        self.group_list = ft.Column(scroll=ft.ScrollMode.ADAPTIVE, spacing=2)
         self.list_container = ft.Container(self.component_list, height=270, padding=4)
         self.tab_components = ft.TextButton("元件", on_click=lambda e: self._switch_list("components"))
         self.tab_nets = ft.TextButton("网络", on_click=lambda e: self._switch_list("nets"))
+        self.tab_groups = ft.TextButton("分组", on_click=lambda e: self._switch_list("groups"))
         self.log_text = ft.Text("", size=10, color="#7E93A8", selectable=True, font_family="Consolas")
 
         left = ft.Container(
@@ -158,7 +205,14 @@ class PcbViewerApp:
                         self.status,
                         self.hint,
                     ]),
-                    self._card("2. 显示选项", [
+                    self._card("2. 项目视图", [
+                        self.view_mode,
+                        self.pcb_selector,
+                        self.schematic_page_selector,
+                        ft.Row([self.btn_refresh_schematic], spacing=8),
+                        self.project_info_text,
+                    ]),
+                    self._card("3. 显示选项", [
                         ft.Row(
                             wrap=True, spacing=4, run_spacing=2,
                             controls=[
@@ -171,9 +225,9 @@ class PcbViewerApp:
                         ft.Row([self.btn_fit, self.btn_zoom_out, self.btn_zoom_in, self.zoom_text],
                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                     ]),
-                    self._card("3. 元件与网络", [
+                    self._card("4. 元件 / 网络 / 分组", [
                         self.search,
-                        ft.Row([self.tab_components, self.tab_nets], spacing=4),
+                        ft.Row([self.tab_components, self.tab_nets, self.tab_groups], spacing=4),
                         self.list_container,
                     ]),
                     self._card("日志", [self.log_text]),
@@ -204,6 +258,22 @@ class PcbViewerApp:
                 mouse_cursor=ft.MouseCursor.PRECISE,
             ),
         )
+        self.schematic_image = ft.Image(src=_blank_png(), fit=ft.BoxFit.CONTAIN)
+        self.schematic_canvas = ft.Container(
+            expand=True,
+            bgcolor="#FFFFFF",
+            alignment=ft.Alignment.CENTER,
+            content=self.schematic_image,
+            visible=False,
+        )
+        self.canvas_host = ft.Container(
+            border=self._border("#253547"), border_radius=8, expand=True,
+            content=self.canvas,
+        )
+        self.footer_hint = ft.Text(
+            "滚轮缩放 · 拖动平移 · 点击元件/焊盘高亮 · F 适应窗口 · +/- 缩放 · Esc 取消高亮 | 虚线=飞线 实线=走线",
+            size=11, color="#6F869C",
+        )
         # FilePicker 属于 Service，实例化后自动注册，不能放入 overlay
         self.picker = ft.FilePicker()
 
@@ -219,12 +289,9 @@ class PcbViewerApp:
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
-                    ft.Container(self.canvas, border=self._border("#253547"), border_radius=8, expand=True),
+                    self.canvas_host,
                     ft.Row([
-                        ft.Text(
-                            "滚轮缩放 · 拖动平移 · 点击元件/焊盘高亮 · F 适应窗口 · +/- 缩放 · Esc 取消高亮 | 虚线=飞线 实线=走线",
-                            size=11, color="#6F869C",
-                        ),
+                        self.footer_hint,
                         self.cursor_info,
                     ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                 ],
@@ -294,13 +361,24 @@ class PcbViewerApp:
             *[ft.DropdownOption(key=n, text=f"{n}  ({len([p for p in board.pads if p.net == n])} 焊盘)") for n in board.nets[:300]],
         ]
         self._safe_update(self.net_filter)
-        self.display_title.value = f"{board.project} / {board.name}"
-        self.display_info.value = (
-            f"元件 {len(board.components)}  ·  焊盘 {len(board.pads)}  ·  "
-            f"网络 {len(board.nets)}  ·  走线 {len(board.tracks)}  ·  来源 {board.source}"
-        )
-        self._safe_update(self.display_title)
-        self._safe_update(self.display_info)
+        self._update_display_header()
+        if self.mode.value != "cli":
+            self.project_info = None
+            self.schematic_groups = []
+            self.schematic_groups_loaded = False
+            self.schematic_page_images.clear()
+            self.current_schematic_png = None
+            self.project_info_text.value = f"当前数据：{board.project} / {board.name}（{board.source}）"
+            self.schematic_page_selector.options = []
+            self.schematic_page_selector.value = ""
+            self.pcb_selector.options = []
+            self.pcb_selector.value = ""
+            self._safe_update(self.project_info_text)
+            self._safe_update(self.schematic_page_selector)
+            self._safe_update(self.pcb_selector)
+            if self.view_mode.value == "schematic":
+                self._show_group_message("原理图读取需要先连接嘉立创EDA 专业版（原生 CLI）。")
+                self._update_display_header()
         self._build_lists()
         self.fit_viewport()
         self._redraw()
@@ -314,13 +392,7 @@ class PcbViewerApp:
     def _update_board_preserve_view(self, board: PcbBoard):
         """自动刷新时保留当前缩放、平移与高亮状态。"""
         self.board = board
-        self.display_title.value = f"{board.project} / {board.name}"
-        self.display_info.value = (
-            f"元件 {len(board.components)}  ·  焊盘 {len(board.pads)}  ·  "
-            f"网络 {len(board.nets)}  ·  走线 {len(board.tracks)}  ·  来源 {board.source}"
-        )
-        self._safe_update(self.display_title)
-        self._safe_update(self.display_info)
+        self._update_display_header()
         self._build_lists()
         self._redraw()
         self.last_read_time = datetime.now().strftime("%H:%M:%S")
@@ -328,6 +400,266 @@ class PcbViewerApp:
             f"最后读取 {self.last_read_time} · {len(board.components)} 元件 · {board.source}",
             "#69DB7C",
         )
+
+    # ------------------------------------------------------------------ #
+    # 原理图与元器件分组
+    # ------------------------------------------------------------------ #
+
+    def _update_display_header(self):
+        if self.view_mode.value == "schematic":
+            info = self.project_info
+            page = self._current_schematic_page()
+            if page is not None:
+                comp_count = sum(len(g.components) for g in self.schematic_groups)
+                self.display_title.value = (
+                    f"{info.name if info else '当前项目'} / 原理图 {page.schematic_name} / {page.name}"
+                )
+                if self.schematic_groups_loaded:
+                    self.display_info.value = (
+                        f"图页 {page.name} · 已分组 {len(self.schematic_groups)} 组 · "
+                        f"{comp_count} 个元器件 · 来源 嘉立创EDA 原理图"
+                    )
+                else:
+                    self.display_info.value = f"图页 {page.name} · 等待分析元器件分组..."
+            else:
+                self.display_title.value = "电原理图显示"
+                self.display_info.value = "等待读取原理图..."
+        elif self.board is not None:
+            b = self.board
+            self.display_title.value = f"{b.project} / {b.name}"
+            self.display_info.value = (
+                f"元件 {len(b.components)}  ·  焊盘 {len(b.pads)}  ·  "
+                f"网络 {len(b.nets)}  ·  走线 {len(b.tracks)}  ·  来源 {b.source}"
+            )
+        else:
+            self.display_title.value = "PCB 布局显示"
+            self.display_info.value = "等待数据..."
+        self._safe_update(self.display_title)
+        self._safe_update(self.display_info)
+
+    def _current_schematic_page(self) -> SchematicPage | None:
+        info = self.project_info
+        if info is None or not info.pages:
+            return None
+        uid = self.schematic_page_selector.value or ""
+        page = next((p for p in info.pages if p.uuid == uid), None)
+        if page is None:
+            page = info.pages[0]
+            self.schematic_page_selector.value = page.uuid
+        return page
+
+    def _on_search_change(self):
+        self._build_lists()
+        if self.schematic_groups:
+            self._build_group_list()
+
+    def _apply_project_info(self, info: ProjectInfo):
+        self.project_info = info
+        lines = [f"项目：{info.name}"]
+        lines.append("PCB：" + ("、".join(info.pcbs) if info.pcbs else "-"))
+        lines.append(
+            "原理图：" + ("、".join(info.schematics) if info.schematics else "-")
+            + f"（{len(info.pages)} 个图页）"
+        )
+        self.project_info_text.value = "\n".join(lines)
+        current = self.schematic_page_selector.value or ""
+        self.schematic_page_selector.options = [
+            ft.DropdownOption(key=p.uuid, text=f"{p.name} · {p.schematic_name}") for p in info.pages
+        ]
+        if not any(p.uuid == current for p in info.pages):
+            self.schematic_page_selector.value = info.pages[0].uuid if info.pages else ""
+        # PCB 文档列表：优先同步为当前已加载的 PCB
+        pcb_uuid = (self.board.uuid if self.board is not None else "") or self.pcb_selector.value or ""
+        self.pcb_selector.options = [
+            ft.DropdownOption(key=p.uuid, text=p.name) for p in info.pcb_items
+        ]
+        if not any(p.uuid == pcb_uuid for p in info.pcb_items):
+            match = next((p for p in info.pcb_items if self.board and p.name == self.board.name), None)
+            pcb_uuid = match.uuid if match else (info.pcb_items[0].uuid if info.pcb_items else "")
+        self.pcb_selector.value = pcb_uuid
+        self._safe_update(self.project_info_text)
+        self._safe_update(self.schematic_page_selector)
+        self._safe_update(self.pcb_selector)
+
+    async def _refresh_project_metadata(self):
+        if self.cli is None or self.mode.value != "cli":
+            return
+        try:
+            info = await asyncio.to_thread(
+                read_project_info, self.cli, self.cli_session.value or None
+            )
+            self._apply_project_info(info)
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"读取项目信息失败：{exc}")
+
+    def _apply_view_ui(self):
+        is_sch = self.view_mode.value == "schematic"
+        self.pcb_selector.visible = not is_sch
+        self.schematic_page_selector.visible = is_sch
+        self.btn_refresh_schematic.visible = is_sch
+        self.schematic_canvas.visible = is_sch
+        self.canvas_host.content = self.schematic_canvas if is_sch else self.canvas
+        self.footer_hint.value = (
+            "原理图模式：选择图页查看电原理图；左侧「分组」按功能分区框与连线关系归类元器件，"
+            "方便 PCB 布局时把相关元器件摆放在一起"
+            if is_sch else
+            "滚轮缩放 · 拖动平移 · 点击元件/焊盘高亮 · F 适应窗口 · +/- 缩放 · Esc 取消高亮 | 虚线=飞线 实线=走线"
+        )
+        self._update_display_header()
+        for c in (self.pcb_selector, self.schematic_page_selector, self.btn_refresh_schematic,
+                  self.canvas_host, self.footer_hint, self.display_title, self.display_info):
+            self._safe_update(c)
+
+    async def _on_pcb_change(self, e):
+        if self.mode.value != "cli" or self.cli is None:
+            return
+        pcb_uuid = self.pcb_selector.value or None
+        if self.view_mode.value != "pcb":
+            self.view_mode.value = "pcb"
+            self._apply_view_ui()
+        await self._read_via_cli(pcb_uuid=pcb_uuid)
+
+    def _show_group_message(self, text: str):
+        self.group_list.controls.clear()
+        self.group_list.controls.append(ft.Text(text, size=11, color="#FFA94D", selectable=True))
+        self._switch_list("groups")
+        self._safe_update(self.group_list)
+
+    async def _on_view_mode_change(self, e):
+        self.selection_info.value = ""
+        self._safe_update(self.selection_info)
+        self._apply_view_ui()
+        if self.view_mode.value == "schematic":
+            await self._ensure_schematic_loaded()
+
+    async def _on_schematic_page_change(self, e):
+        if self.view_mode.value == "schematic":
+            await self._load_schematic_page()
+
+    async def _on_refresh_schematic(self, e):
+        self.schematic_page_images.clear()
+        self.schematic_groups_loaded = False
+        self.schematic_groups = []
+        await self._ensure_schematic_loaded(force=True)
+
+    async def _ensure_schematic_loaded(self, force: bool = False):
+        if self.mode.value != "cli" or self.cli is None:
+            self._set_status("原理图读取需要先连接嘉立创EDA 专业版 CLI", "#FFA94D")
+            self._show_group_message("原理图读取需要先连接嘉立创EDA 专业版（原生 CLI）。")
+            self._update_display_header()
+            return
+        if self.project_info is None or force:
+            await self._refresh_project_metadata()
+        info = self.project_info
+        if info is None or not info.pages:
+            self._set_status("当前项目没有可读取的原理图图页", "#FFA94D")
+            self._show_group_message("当前项目没有可读取的原理图图页。")
+            self._update_display_header()
+            return
+        if force:
+            self.schematic_page_images.clear()
+            self.schematic_groups_loaded = False
+        await self._load_schematic_page()
+        if force or not self.schematic_groups_loaded:
+            self._set_status("正在分析原理图并分组...", "#FFD166")
+            try:
+                info2, groups = await asyncio.to_thread(
+                    analyze_schematic, self.cli, self.cli_session.value or None
+                )
+                self._apply_project_info(info2)
+                self.schematic_groups = groups
+                self.schematic_groups_loaded = True
+                self._build_group_list()
+                self._switch_list("groups")
+                total = sum(len(g.components) for g in groups)
+                self._log(f"原理图分组完成：{len(groups)} 组，{total} 个元器件")
+                self._set_status(f"原理图已加载并分组：{len(groups)} 组 / {total} 个元器件", "#69DB7C")
+            except Exception as exc:  # noqa: BLE001
+                self._log(f"原理图分组失败：{exc}")
+                self._set_status(f"原理图分组失败：{exc}", "#FF6B6B")
+                self._show_group_message(f"原理图分组失败：{exc}")
+        else:
+            self._build_group_list()
+        self._update_display_header()
+        self._safe_update(self.display_title)
+        self._safe_update(self.display_info)
+
+    async def _load_schematic_page(self):
+        if self.mode.value != "cli" or self.cli is None:
+            return
+        info = self.project_info
+        page = self._current_schematic_page()
+        if info is None or page is None:
+            return
+        try:
+            png = self.schematic_page_images.get(page.uuid)
+            if png is None:
+                self._set_status(f"正在渲染原理图 {page.name}...", "#FFD166")
+                png = await asyncio.to_thread(
+                    render_schematic_page, self.cli, page, info.uuid,
+                    self.cli_session.value or None, 1600,
+                )
+                self.schematic_page_images[page.uuid] = png
+            self.current_schematic_png = png
+            self.schematic_image.src = png
+            self.schematic_image.width = max(100, self.canvas_w)
+            self.schematic_image.height = max(100, self.canvas_h)
+            self._safe_update(self.schematic_image)
+            self._safe_update(self.schematic_page_selector)
+            self._update_display_header()
+            self._set_status(f"已加载原理图：{page.schematic_name} / {page.name}", "#69DB7C")
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"渲染原理图失败：{exc}")
+            self._set_status(f"渲染原理图失败：{exc}", "#FF6B6B")
+
+    def _build_group_list(self):
+        keyword = (self.search.value or "").strip().lower()
+        self.group_list.controls.clear()
+        if not self.schematic_groups:
+            self.group_list.controls.append(
+                ft.Text("暂无分组数据，请切换到「电原理图」并连接嘉立创EDA。", size=11, color="#8FA4B8", selectable=True)
+            )
+            self._safe_update(self.group_list)
+            return
+        for g in self.schematic_groups:
+            comp_texts = [f"{c.designator} {c.value or c.device} {c.footprint}".strip() for c in g.components]
+            header_text = f"[{g.page}] {g.name}  ({len(g.components)})"
+            if keyword and keyword not in header_text.lower() and not any(keyword in t.lower() for t in comp_texts):
+                continue
+            self.group_list.controls.append(
+                ft.Container(
+                    padding=ft.Padding(left=6, top=5, right=6, bottom=3),
+                    bgcolor="#1F2C3A",
+                    border_radius=4,
+                    content=ft.Text(
+                        header_text, size=11, weight=ft.FontWeight.W_600, color="#7EE2B8", selectable=True
+                    ),
+                )
+            )
+            for c in g.components:
+                extra = "  ".join(x for x in (c.value or c.device, c.footprint) if x)
+                info = f"    {c.designator:<7} {extra}".rstrip()
+                self.group_list.controls.append(
+                    ft.Container(
+                        padding=ft.Padding(left=10, top=1, right=6, bottom=1),
+                        content=ft.Text(info, size=10.5, color="#DCE8F2", selectable=True),
+                    )
+                )
+            if g.signal_nets:
+                self.group_list.controls.append(
+                    ft.Container(
+                        padding=ft.Padding(left=10, top=1, right=6, bottom=3),
+                        content=ft.Text(
+                            "信号网络：" + "、".join(g.signal_nets[:6]),
+                            size=10, color="#8FA4B8", selectable=True,
+                        ),
+                    )
+                )
+        if not self.group_list.controls:
+            self.group_list.controls.append(
+                ft.Text("没有匹配的分组或元器件。", size=11, color="#8FA4B8", selectable=True)
+            )
+        self._safe_update(self.group_list)
 
     def _build_lists(self):
         board = self.board
@@ -409,16 +741,25 @@ class PcbViewerApp:
         self._redraw()
 
     def _switch_list(self, tab: str):
-        self.list_container.content = self.component_list if tab == "components" else self.net_list
+        if tab == "components":
+            self.list_container.content = self.component_list
+        elif tab == "nets":
+            self.list_container.content = self.net_list
+        else:
+            self.list_container.content = self.group_list
         self.tab_components.style = ft.ButtonStyle(
             color=ft.Colors.PRIMARY if tab == "components" else None
         )
         self.tab_nets.style = ft.ButtonStyle(
             color=ft.Colors.PRIMARY if tab == "nets" else None
         )
+        self.tab_groups.style = ft.ButtonStyle(
+            color=ft.Colors.PRIMARY if tab == "groups" else None
+        )
         self._safe_update(self.list_container)
         self._safe_update(self.tab_components)
         self._safe_update(self.tab_nets)
+        self._safe_update(self.tab_groups)
 
     def _select_component(self, name: str):
         self.options.selected_component = "" if self.options.selected_component == name else name
@@ -461,6 +802,8 @@ class PcbViewerApp:
         )
 
     async def _on_keyboard(self, e: ft.KeyboardEvent):
+        if self.view_mode.value != "pcb":
+            return
         key = (e.key or "").lower()
         if key == "f":
             self._fit_and_redraw()
@@ -484,6 +827,10 @@ class PcbViewerApp:
         if first:
             self.fit_viewport()
         self._redraw()
+        if self.view_mode.value == "schematic":
+            self.schematic_image.width = w
+            self.schematic_image.height = h
+            self._safe_update(self.schematic_image)
 
     def _on_scroll(self, e: ft.ScrollEvent):
         if not e.scroll_delta.y:
@@ -602,7 +949,8 @@ class PcbViewerApp:
                     continue
                 try:
                     board = await asyncio.to_thread(
-                        read_pro_pcb_cli, self.cli, self.cli_session.value or None
+                        read_pro_pcb_cli, self.cli, self.cli_session.value or None,
+                        self.pcb_selector.value or None,
                     )
                     self._update_board_preserve_view(board)
                 except Exception as exc:  # noqa: BLE001
@@ -662,7 +1010,7 @@ class PcbViewerApp:
                 self._set_status(
                     f"CLI 已连接（{endpoint}）· 会话 {len(sessions)} 个", "#69DB7C"
                 )
-                await self._on_read(None)
+                await self._read_via_cli()
             elif connected:
                 self._set_status(f"CLI 已连接（{endpoint}），但没有打开的编辑器会话", "#FFA94D")
                 await self._read_backup(fallback="CLI 无会话，已读取本地项目备份")
@@ -697,10 +1045,10 @@ class PcbViewerApp:
         if self.mode.value == "backup":
             await self._read_backup()
         elif self.mode.value == "cli":
-            await self._read_via_cli()
+            await self._read_via_cli(self.pcb_selector.value or None)
 
-    async def _read_via_cli(self):
-        """通过原生 CLI 读取当前 PCB；连不上时自动改读本地项目备份。"""
+    async def _read_via_cli(self, pcb_uuid: str | None = None):
+        """通过原生 CLI 读取当前或指定 PCB；连不上时自动改读本地项目备份。"""
         if self.cli is None:
             self.cli = EasyEDACli.detect()
         if self.cli is None:
@@ -709,9 +1057,15 @@ class PcbViewerApp:
         self._set_status("正在通过 CLI 读取当前 PCB...", "#FFD166")
         try:
             board = await asyncio.to_thread(
-                read_pro_pcb_cli, self.cli, self.cli_session.value or None
+                read_pro_pcb_cli, self.cli, self.cli_session.value or None, pcb_uuid
             )
+            self.schematic_page_images.clear()
+            self.schematic_groups_loaded = False
+            self.schematic_groups = []
             self._load_board(board, f"CLI 读取完成：{len(board.components)} 个元件，{len(board.nets)} 个网络")
+            await self._refresh_project_metadata()
+            if self.view_mode.value == "schematic":
+                await self._ensure_schematic_loaded(force=True)
         except EasyEDAError as exc:
             self._log(f"CLI 读取失败：{exc}")
             await self._read_backup(fallback="CLI 读取失败，已改读本地项目备份")
@@ -743,10 +1097,18 @@ class PcbViewerApp:
                     f"{p['title']}({p['records']}条)" for p in info["pcbs"]
                 ) + f"，已显示数据最多的 {board.name}")
             prefix = f"{fallback}；" if fallback else ""
+            self.project_info = None
+            self.schematic_groups = []
+            self.schematic_groups_loaded = False
+            self.schematic_page_images.clear()
+            self.current_schematic_png = None
             self._load_board(
                 board,
                 f"{prefix}本地备份 {entry['time']}：{len(board.components)} 个元件，{len(board.nets)} 个网络",
             )
+            if self.view_mode.value == "schematic":
+                self._show_group_message("原理图读取需要先连接嘉立创EDA 专业版（原生 CLI）。")
+                self._update_display_header()
             if fallback:
                 self._set_status(f"{fallback} · {board.name}（{entry['time']}）", "#FFA94D")
         except EasyEDAError as exc:
@@ -776,6 +1138,21 @@ class PcbViewerApp:
             self._log(f"导入失败：{exc}")
 
     async def _on_export(self, e):
+        if self.view_mode.value == "schematic":
+            if not self.current_schematic_png:
+                return
+            page = self._current_schematic_page()
+            proj = self.project_info.name if self.project_info else "schematic"
+            name = f"{proj}_{page.name if page else ''}".replace("/", "_")
+            path = await self.picker.save_file(
+                dialog_title="保存原理图 PNG",
+                file_name=f"{name}.png",
+                allowed_extensions=["png"],
+                src_bytes=self.current_schematic_png,
+            )
+            if path:
+                self._log(f"已导出原理图 PNG：{path}")
+            return
         if self.render_result is None:
             return
         name = (self.board.name if self.board else "pcb").replace("/", "_")

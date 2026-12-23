@@ -369,8 +369,12 @@ class EasyEDACli:
                     pass
 
 
-def read_pro_pcb_cli(cli: EasyEDACli, session_id: str | None = None) -> PcbBoard:
-    """使用原生 CLI 读取当前 PCB 布局。"""
+def read_pro_pcb_cli(
+    cli: EasyEDACli,
+    session_id: str | None = None,
+    pcb_uuid: str | None = None,
+) -> PcbBoard:
+    """使用原生 CLI 读取当前 PCB 布局；指定 pcb_uuid 时先切换到对应 PCB 文档。"""
     sessions = cli.session_list()
     alive = [s for s in sessions if str(s.get("status", "alive")).lower() in ("alive", "running")]
     if session_id:
@@ -379,7 +383,14 @@ def read_pro_pcb_cli(cli: EasyEDACli, session_id: str | None = None) -> PcbBoard
         target = next((s for s in alive if s.get("origin") == "user"), None) or (alive[0] if alive else None)
     if target is None:
         raise EasyEDAError("没有可用的编辑器会话，请先在嘉立创EDA 专业版中打开 PCB")
-    result = cli.invoke(target["sessionId"], code=PRO_READ_JS)
+    code = PRO_READ_JS
+    if pcb_uuid:
+        code = (
+            f"const __tabId = await eda.dmt_EditorControl.openDocument({json.dumps(pcb_uuid)});\n"
+            "if (__tabId) await eda.dmt_EditorControl.waitForDocumentReady(__tabId, 20000);\n"
+            + PRO_READ_JS
+        )
+    result = cli.invoke(target["sessionId"], code=code, timeout_ms=60000)
     return parse_pro_payload(result)
 
 
@@ -690,6 +701,7 @@ def parse_pro_payload(obj: dict) -> PcbBoard:
     board = PcbBoard(
         project=_s((obj.get("project") or {}).get("name"), "当前项目"),
         name=_s((obj.get("pcb") or {}).get("name"), "当前 PCB"),
+        uuid=_s((obj.get("pcb") or {}).get("uuid")),
         source="嘉立创EDA 专业版",
     )
     k = MIL_TO_MM
@@ -1314,7 +1326,12 @@ def parse_epru_source(text: str, project: str = "", pcb_uuid: str | None = None)
     records = chosen["records"]
     meta = next((b for h, b in records if h.get("type") == "META" and isinstance(b, dict)), {})
     pcb_title = _s(meta.get("title")) or "PCB"
-    board = PcbBoard(project=project or "嘉立创EDA 项目", name=pcb_title, source="本地项目备份")
+    board = PcbBoard(
+        project=project or "嘉立创EDA 项目",
+        name=pcb_title,
+        uuid=_s(chosen["head"].get("uuid")),
+        source="本地项目备份",
+    )
 
     k = EPRU_UNIT_MM
 

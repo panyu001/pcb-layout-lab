@@ -71,6 +71,7 @@ class Via:
 class PcbBoard:
     project: str = ""
     name: str = ""
+    uuid: str = ""
     source: str = ""
     components: list[Component] = field(default_factory=list)
     pads: list[Pad] = field(default_factory=list)
