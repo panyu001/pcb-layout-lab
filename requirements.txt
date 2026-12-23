@@ -1,0 +1,4 @@
+flet==0.86.5
+flet-cli==0.86.5
+flet-mcp==0.86.5
+Pillow>=10.0.0
