@@ -23,8 +23,11 @@ from easyeda_client import (
     read_project_backup,
     read_pro_pcb_cli,
 )
+from middleware import export_project
 from pcb_model import PcbBoard, net_color
 from pcb_render import BG, RenderOptions, Viewport, fit_viewport, render_board
+from constraints import default_constraints
+from proposal import Proposal, draw_proposal_overlay, validate_proposal
 from schematic_grouping import (
     ComponentGroup,
     ProjectInfo,
@@ -52,6 +55,9 @@ class PcbViewerApp:
         self.options = RenderOptions()
         self.viewport = Viewport()
         self.render_result = None
+        self.proposal_preview: Proposal | None = None
+        self.proposal_invalid: set[str] = set()
+        self.proposal_name = ""
         self.cli: EasyEDACli | None = None
         self.refresh_task: asyncio.Task | None = None
         self.last_cursor: tuple[float, float] | None = None
@@ -151,6 +157,15 @@ class PcbViewerApp:
         self.btn_refresh_schematic = ft.OutlinedButton(
             "刷新原理图", icon=ft.Icons.REFRESH, on_click=self._on_refresh_schematic, visible=False,
         )
+        self.btn_export_data = ft.OutlinedButton(
+            "导出项目数据", icon=ft.Icons.DATA_OBJECT, on_click=self._on_export_project,
+        )
+        self.btn_preview = ft.OutlinedButton(
+            "预览提案", icon=ft.Icons.LAYERS, on_click=self._on_pick_proposal,
+        )
+        self.btn_clear_preview = ft.OutlinedButton(
+            "清除预览", icon=ft.Icons.CLOSE, on_click=self._on_clear_preview, visible=False,
+        )
         self.project_info_text = ft.Text("项目信息：未读取", size=11, color="#8FA4B8", selectable=True)
 
         self.chk_components = ft.Checkbox(label="元件封装", value=True, on_change=self._on_option_change)
@@ -209,7 +224,10 @@ class PcbViewerApp:
                         self.view_mode,
                         self.pcb_selector,
                         self.schematic_page_selector,
-                        ft.Row([self.btn_refresh_schematic], spacing=8),
+                        ft.Row(
+                            [self.btn_refresh_schematic, self.btn_export_data, self.btn_preview, self.btn_clear_preview],
+                            spacing=8, wrap=True, run_spacing=6,
+                        ),
                         self.project_info_text,
                     ]),
                     self._card("3. 显示选项", [
@@ -352,6 +370,18 @@ class PcbViewerApp:
         self._safe_update(self.status)
 
     def _load_board(self, board: PcbBoard, message: str = ""):
+        if (
+            self.proposal_preview is not None
+            and self.proposal_preview.board_uuid
+            and board.uuid
+            and self.proposal_preview.board_uuid != board.uuid
+        ):
+            self.proposal_preview = None
+            self.proposal_invalid = set()
+            self.proposal_name = ""
+            self.btn_clear_preview.visible = False
+            self._safe_update(self.btn_clear_preview)
+            self._log("已切换 PCB，自动清除旧提案预览")
         self.board = board
         self.options.selected_component = ""
         self.options.highlight_net = ""
@@ -497,6 +527,8 @@ class PcbViewerApp:
         self.pcb_selector.visible = not is_sch
         self.schematic_page_selector.visible = is_sch
         self.btn_refresh_schematic.visible = is_sch
+        self.btn_preview.visible = not is_sch
+        self.btn_clear_preview.visible = (not is_sch) and self.proposal_preview is not None
         self.schematic_canvas.visible = is_sch
         self.canvas_host.content = self.schematic_canvas if is_sch else self.canvas
         self.footer_hint.value = (
@@ -507,6 +539,7 @@ class PcbViewerApp:
         )
         self._update_display_header()
         for c in (self.pcb_selector, self.schematic_page_selector, self.btn_refresh_schematic,
+                  self.btn_preview, self.btn_clear_preview,
                   self.canvas_host, self.footer_hint, self.display_title, self.display_info):
             self._safe_update(c)
 
@@ -541,6 +574,90 @@ class PcbViewerApp:
         self.schematic_groups_loaded = False
         self.schematic_groups = []
         await self._ensure_schematic_loaded(force=True)
+
+    async def _on_export_project(self, e):
+        if self.mode.value != "cli" or self.cli is None:
+            self._set_status("导出项目数据需要连接嘉立创EDA CLI", "#FFA94D")
+            return
+        self._set_status("正在导出项目数据（PCB + 原理图 + 分组 + 约束）...", "#FFD166")
+        try:
+            dataset = await asyncio.to_thread(
+                export_project,
+                self.cli,
+                self.cli_session.value or None,
+                self.pcb_selector.value or None,
+                None,
+                True,
+                False,
+            )
+            payload = json.dumps(dataset, ensure_ascii=False, indent=2).encode("utf-8")
+            pcb_name = str((dataset.get("pcb") or {}).get("name") or "project")
+            file_name = f"{pcb_name}_data.json".replace("/", "_")
+            path = await self.picker.save_file(
+                dialog_title="保存项目数据 JSON",
+                file_name=file_name,
+                allowed_extensions=["json"],
+                src_bytes=payload,
+            )
+            if path:
+                comps = len((dataset.get("pcb") or {}).get("components") or [])
+                groups = len(dataset.get("pcb_groups") or [])
+                self._log(f"已导出项目数据：{path}（元件 {comps}，分组 {groups}）")
+                self._set_status("项目数据已导出", "#69DB7C")
+            else:
+                self._set_status("已取消导出", "#8FA4B8")
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"导出项目数据失败：{exc}")
+            self._set_status(f"导出项目数据失败：{exc}", "#FF6B6B")
+
+    async def _on_pick_proposal(self, e):
+        if self.board is None:
+            self._set_status("请先加载 PCB 数据，再预览布局提案", "#FFA94D")
+            return
+        files = await self.picker.pick_files(
+            dialog_title="选择布局提案 JSON",
+            allowed_extensions=["json"],
+        )
+        if not files:
+            return
+        try:
+            with Path(files[0].path).open("r", encoding="utf-8") as f:
+                data = json.load(f)
+            proposal = Proposal.from_dict(data)
+            if proposal.board_uuid and self.board.uuid and proposal.board_uuid != self.board.uuid:
+                self._log("提示：提案的 board_uuid 与当前 PCB 不一致，仍按位号尝试预览")
+            constraints = default_constraints(self.board)
+            validation = validate_proposal(self.board, proposal, constraints)
+            invalid: set[str] = set()
+            for issue in validation.issues:
+                if issue.get("designator"):
+                    invalid.add(str(issue["designator"]))
+                for des in issue.get("designators") or []:
+                    invalid.add(str(des))
+            self.proposal_preview = proposal
+            self.proposal_invalid = invalid
+            self.proposal_name = files[0].name
+            self.btn_clear_preview.visible = True
+            self._safe_update(self.btn_clear_preview)
+            self._redraw()
+            status = "校验通过" if validation.ok else f"校验未通过（{len(validation.issues)} 项问题）"
+            self._log(
+                f"已加载提案 {files[0].name}：{len(proposal.moves)} 个移动，{status}"
+            )
+            self._set_status(f"提案预览：{status}", "#69DB7C" if validation.ok else "#FFA94D")
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"加载提案失败：{exc}")
+            self._set_status(f"加载提案失败：{exc}", "#FF6B6B")
+
+    async def _on_clear_preview(self, e):
+        self.proposal_preview = None
+        self.proposal_invalid = set()
+        self.proposal_name = ""
+        self.btn_clear_preview.visible = False
+        self._safe_update(self.btn_clear_preview)
+        self._redraw()
+        self._log("已清除提案预览")
+        self._set_status("已清除提案预览", "#8FA4B8")
 
     async def _ensure_schematic_loaded(self, force: bool = False):
         if self.mode.value != "cli" or self.cli is None:
@@ -719,7 +836,13 @@ class PcbViewerApp:
         self.render_result = render_board(
             self.board, self.canvas_w, self.canvas_h, self.viewport, self.options,
         )
-        self.image.src = self.render_result.png
+        png = self.render_result.png
+        if self.proposal_preview is not None and self.proposal_preview.moves:
+            png = draw_proposal_overlay(
+                png, self.board, self.proposal_preview, self.viewport,
+                invalid_designators=self.proposal_invalid,
+            )
+        self.image.src = png
         self.image.width = self.canvas_w
         self.image.height = self.canvas_h
         self._safe_update(self.image)
@@ -893,6 +1016,7 @@ class PcbViewerApp:
         self.cli_path.visible = mode == "cli"
         self.cli_session.visible = mode == "cli"
         self.btn_doctor.visible = mode == "cli"
+        self.btn_export_data.visible = mode == "cli"
         self.backup_selector.visible = mode == "backup"
         # 仅 CLI 模式支持轮询刷新
         if mode != "cli" and self.chk_auto_refresh.value:

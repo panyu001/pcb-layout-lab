@@ -619,31 +619,31 @@ const PHASES = [
     goal: "把嘉立创EDA 数据抽成稳定、可版本化的统一模型，让任何 Python 算法都能独立读取。",
     tasks: [
       {
-        id: "t20", title: "定义统一项目数据模型：Project / Board / Schematic / Net / Constraint", status: "doing", priority: "P0",
+        id: "t20", title: "定义统一项目数据模型：Project / Board / Schematic / Net / Constraint", status: "done", priority: "P0",
         desc: "抽象出跨 PCB、原理图、网表、BOM 与约束的统一数据类，作为中间件对外的标准结构。",
-        detail: "目前已有 PcbBoard（PCB 几何）与 schematic_grouping 的数据类（ProjectInfo/SchComponent/ComponentGroup），但两者尚未合并为统一项目模型，也缺少约束与布局提案结构。",
-        files: "pcb_model.py · schematic_grouping.py",
+        detail: "已实现统一数据包格式 jlc-eda-middleware-v1：middleware.py 负责项目/PCB/原理图/分组/约束的序列化与还原；constraints.py 定义布局约束；proposal.py 定义布局提案。",
+        files: "middleware.py · constraints.py · proposal.py · pcb_model.py",
         accept: "存在一份可序列化为 JSON 的统一模型，覆盖项目/板/图页/元件/网络/分组/约束。"
       },
       {
-        id: "t21", title: "导出完整项目数据集 JSON（PCB + 原理图 + 网表 + BOM + 封装几何）", status: "todo", priority: "P0",
+        id: "t21", title: "导出完整项目数据集 JSON（PCB + 原理图 + 网表 + BOM + 封装几何）", status: "done", priority: "P0",
         desc: "一条命令或按钮导出当前项目的完整数据包，供外部 Python 算法直接读取。",
-        detail: "当前仅分组结果可导出 JSON；PCB 几何、焊盘、走线、封装、原理图元件坐标、BOM 属性尚未打包。建议输出 project.json + 可选拆分为 pcb.json / schematic.json / netlist.json。",
-        files: "schematic_grouping.py · easyeda_client.py · main.py",
+        detail: "已实现 middleware.py 导出 project_data.json：包含 PCB 元件/焊盘/网络/板框/走线、原理图分组、分组到 PCB 的簇映射（pcb_groups）、默认约束；界面新增「导出项目数据」按钮，CLI 支持 --pcb / --all-pcbs。",
+        files: "middleware.py · main.py",
         accept: "导出的 JSON 能被独立 Python 脚本读取并还原所有元件/网络/分组信息。"
       },
       {
-        id: "t22", title: "导出 BOM / 网络表 CSV / Excel", status: "todo", priority: "P1",
+        id: "t22", title: "导出 BOM / 网络表 CSV / Excel", status: "done", priority: "P1",
         desc: "导出位号、型号、封装、数量、网络表等表格，方便人工核对与算法辅助。",
-        detail: "BOM 可按型号聚合数量；网络表列出网络名与连接位号/焊盘。",
-        files: "schematic_grouping.py",
+        detail: "已实现 export_bom_csv / export_netlist_csv，CLI 支持 --bom-csv 与 --netlist-csv，输出带 BOM 的 UTF-8 CSV（Excel 可直接打开）。",
+        files: "middleware.py",
         accept: "导出的 CSV 可用 Excel 打开，位号与原理图/PCB 一致。"
       },
       {
-        id: "t23", title: "提供稳定的 Python 读取 API / CLI，供外部算法脚本调用", status: "doing", priority: "P0",
+        id: "t23", title: "提供稳定的 Python 读取 API / CLI，供外部算法脚本调用", status: "done", priority: "P0",
         desc: "封装类似 load_project() / export_project() 的 Python API，算法脚本不需要直接写 JS。",
-        detail: "目前已有 schematic_grouping.py 的 analyze_schematic() 与 easyeda_client.py 的 read_pro_pcb_cli()，但缺少统一入口、项目导出函数与稳定文档；需要把 JS 交互细节全部封装在中间件内部。",
-        files: "schematic_grouping.py · easyeda_client.py",
+        detail: "已提供 middleware.export_project / load_dataset / board_from_dict 与 layout_lab.py 实验台 CLI；外部算法脚本只需读取 JSON、输出 proposal.json，不直接操作 CLI JS。",
+        files: "middleware.py · layout_lab.py",
         accept: "外部脚本只需 import 一个模块即可拿到完整项目数据，不直接操作 CLI JS。"
       },
       {
@@ -654,10 +654,10 @@ const PHASES = [
         accept: "可列出历史快照，能比较两个快照的元件位置差异。"
       },
       {
-        id: "t25", title: "数据校验：坐标单位、位号映射、网表一致性", status: "todo", priority: "P1",
+        id: "t25", title: "数据校验：坐标单位、位号映射、网表一致性", status: "done", priority: "P1",
         desc: "校验 mil→mm 转换、PCB 与原理图位号对应、网络名称一致性，发现异常时给出明确警告。",
-        detail: "当前已发现并修复跨原理图同名位号 U1 的元数据串用问题；需要系统化校验与报告，避免算法吃到脏数据。",
-        files: "schematic_grouping.py · easyeda_client.py",
+        detail: "已实现 validate_dataset：检查重复位号、空位号、焊盘引用、网络一致性、分组位号；middleware.py 导出时自动运行并打印警告。",
+        files: "middleware.py",
         accept: "导出前运行校验并输出报告；关键不一致会阻止或提示。"
       }
     ]
@@ -668,31 +668,31 @@ const PHASES = [
     goal: "让不同 Python / AI 算法以统一插件方式接入，输出可校验的布局提案，并可对比结果。",
     tasks: [
       {
-        id: "t26", title: "算法插件接口：输入项目数据集，输出布局提案 JSON", status: "todo", priority: "P0",
+        id: "t26", title: "算法插件接口：输入项目数据集，输出布局提案 JSON", status: "done", priority: "P0",
         desc: "定义 place(input_data) 或命令行协议：算法读取统一数据集，输出每个位号的目标坐标、旋转与锁定状态。",
-        detail: "建议提案格式：{version, board_uuid, moves:[{designator, x, y, rotation, locked}], meta:{algorithm, params}}；算法不直接操作 EDA。",
-        files: "新模块 algorithms/ · schema",
+        detail: "已实现 layout_algorithms.py：支持内置算法名或外部脚本路径，外部脚本通过 --input project_data.json --output proposal.json 接入，输出符合 Proposal 格式。",
+        files: "layout_algorithms.py · layout_lab.py · proposal.py",
         accept: "任意符合协议的 Python 脚本都能被平台运行并产出提案。"
       },
       {
-        id: "t27", title: "布局提案格式与校验器：坐标、旋转、重叠、板框、锁定", status: "todo", priority: "P0",
+        id: "t27", title: "布局提案格式与校验器：坐标、旋转、重叠、板框、锁定", status: "done", priority: "P0",
         desc: "对算法输出做合法性检查，防止重叠、越界、移动锁定件、旋转非法等问题。",
-        detail: "需要利用元件包围盒/焊盘几何做碰撞检测，支持板框边界与 keepout；校验失败给出具体元件与原因。",
-        files: "新模块 proposal_validator.py",
+        detail: "已实现 proposal.validate_proposal：检查锁定件移动、板框、keepout、左右/区域约束、同层重叠、相对位置；支持旋转包围盒变换，并输出问题列表。",
+        files: "proposal.py",
         accept: "非法提案能被拒绝并列出冲突项；合法提案通过并生成差异列表。"
       },
       {
-        id: "t28", title: "算法运行器：超时、日志、异常隔离、进度显示", status: "todo", priority: "P1",
+        id: "t28", title: "算法运行器：超时、日志、异常隔离、进度显示", status: "doing", priority: "P1",
         desc: "在界面或 CLI 中运行指定算法脚本，捕获日志与错误，限制运行时间，不影响主程序。",
         detail: "可用子进程运行外部 Python 脚本，传入数据集路径与输出路径；界面显示进度/日志/耗时。",
         files: "新模块 algorithm_runner.py · main.py",
         accept: "算法异常不会导致查看器崩溃，能看到完整日志与失败原因。"
       },
       {
-        id: "t29", title: "内置示例算法集：不动、随机扰动、贪心交换、力导向", status: "todo", priority: "P0",
+        id: "t29", title: "内置示例算法集：不动、随机扰动、贪心交换、力导向", status: "done", priority: "P0",
         desc: "先提供几个简单基线算法，用于验证数据链路、校验器与指标是否工作。",
-        detail: "「不动」作为零基线；「随机扰动」测试校验器；「贪心交换」按线长下降移动；「力导向」按连接关系聚拢。",
-        files: "algorithms/",
+        detail: "已内置 noop、jitter、greedy_swap、force_directed；greedy_swap 以 HPWL 为目标交换未锁定器件位置并保证同层无重叠/板内；force_directed 含信号网络引力、同层重叠斥力与合法化分离，均输出提案并通过校验。",
+        files: "layout_algorithms.py",
         accept: "每个示例算法都能输出合法提案并生成对比指标。"
       },
       {
@@ -703,7 +703,7 @@ const PHASES = [
         accept: "能回放历史实验，并排显示两次实验的指标与布局差异。"
       },
       {
-        id: "t31", title: "AI / LLM 辅助生成布局策略脚本的接入点", status: "todo", priority: "P2",
+        id: "t31", title: "AI / LLM 辅助生成布局策略脚本的接入点", status: "doing", priority: "P2",
         desc: "允许把 AI 生成的 Python 算法脚本放进插件目录，通过同一接口运行、校验与评估。",
         detail: "重点不是让 AI 直接操作 EDA，而是让 AI 产出可审查的算法脚本；平台负责沙盒运行、结果校验与人工确认。",
         files: "algorithms/ · algorithm_runner.py",
@@ -717,24 +717,24 @@ const PHASES = [
     goal: "把「哪些不能动、哪些放左边/右边、哪些必须靠近」变成可配置、可校验的约束。",
     tasks: [
       {
-        id: "t32", title: "锁定 / 固定器件：大接插件、连接器、安装孔、已有固定件", status: "todo", priority: "P0",
+        id: "t32", title: "锁定 / 固定器件：大接插件、连接器、安装孔、已有固定件", status: "done", priority: "P0",
         desc: "支持按位号、封装、属性或人工点选锁定器件，锁定件在算法中坐标与旋转不可改变。",
-        detail: "你特别提到大接头/接插件不要动；应支持从封装/位号规则（如 J*、CN*、P*）批量锁定，也支持逐个锁定。",
-        files: "新模块 constraints.py · main.py",
+        detail: "已实现 default_constraints：按位号前缀与封装关键词自动锁定连接器/接插件（当前 PCB2_1 锁定 7 个、PCB2_2 锁定 11 个），并支持 locked_patterns 通配符。",
+        files: "constraints.py",
         accept: "锁定件在提案校验中禁止移动；算法输出若移动锁定件会被拒绝。"
       },
       {
-        id: "t33", title: "位置区域约束：指定放在左侧 / 右侧 / 上 / 下 / 自定义区域", status: "todo", priority: "P0",
+        id: "t33", title: "位置区域约束：指定放在左侧 / 右侧 / 上 / 下 / 自定义区域", status: "done", priority: "P0",
         desc: "支持给元器件或分组指定目标区域（左/右/上/下或矩形坐标），算法必须满足。",
-        detail: "例如接口器件放板边、电源放左侧、模拟区放右侧；区域约束可与分组绑定。",
-        files: "constraints.py",
+        detail: "已实现 areas 约束与校验：支持 left / right / top / bottom / rect，位号支持通配符；当前通过 constraints JSON 配置，界面配置尚未实现。",
+        files: "constraints.py · proposal.py",
         accept: "可配置左右/区域约束并在校验与可视化中体现。"
       },
       {
-        id: "t34", title: "禁止移动 / 禁止放置区域（keepout）与板框内边距", status: "todo", priority: "P0",
+        id: "t34", title: "禁止移动 / 禁止放置区域（keepout）与板框内边距", status: "done", priority: "P0",
         desc: "支持板框边界、安装孔、禁布区等，防止元件越界或落入禁止区域。",
-        detail: "需要结合板框轮廓与器件包围盒计算；支持内边距与自定义矩形禁布区。",
-        files: "constraints.py",
+        detail: "已实现 board_margin 与 keepouts 校验：板框轮廓/整板包围盒 + 安全边距 + 自定义禁布矩形；不同层器件允许重叠。",
+        files: "constraints.py · proposal.py",
         accept: "越界或落入 keepout 的提案被校验器拒绝并标出位置。"
       },
       {
@@ -745,10 +745,10 @@ const PHASES = [
         accept: "违反旋转/层/朝向约束的提案被拒绝；可视化显示朝向。"
       },
       {
-        id: "t36", title: "相对位置规则：去耦靠近芯片、晶振靠近 MCU、接口靠边", status: "todo", priority: "P1",
+        id: "t36", title: "相对位置规则：去耦靠近芯片、晶振靠近 MCU、接口靠边", status: "done", priority: "P1",
         desc: "支持「A 必须靠近 B（距离上限）」与「A 必须在 B 的某方向」等相对约束。",
-        detail: "可从分组与网络自动推断候选规则（如去耦电容与主控同组、晶振与 MCU 同组），也支持手动配置。",
-        files: "constraints.py",
+        detail: "已实现 RelativeConstraint（a/b/max_dist/direction）并在校验器中检查；从分组自动推断候选规则尚未实现，目前通过 JSON 配置。",
+        files: "constraints.py · proposal.py",
         accept: "可配置距离/方向规则并在评估中统计违反数。"
       },
       {
@@ -787,10 +787,10 @@ const PHASES = [
         accept: "输出簇级区域分配且无重叠，满足锁定/左右/靠边约束，组间连线代价下降。"
       },
       {
-        id: "t41", title: "步骤 3：簇内初始布局：力导向 / 谱方法 / 中心扩散", status: "todo", priority: "P0",
+        id: "t41", title: "步骤 3：簇内初始布局：力导向 / 谱方法 / 中心扩散", status: "doing", priority: "P0",
         desc: "在每个簇内部，根据网络连接把相关器件拉近，生成初始坐标。",
-        detail: "可把器件看作节点、信号网络看作弹簧；大器件/固定件作为锚点；输出初始坐标与旋转，后续再合法化。",
-        files: "placement/initial_layout.py",
+        detail: "已实现力导向初始布局（layout_algorithms.py：force_directed）：信号网络弹簧引力 + 原位置回拉 + 同层软间距斥力（8mm）+ 重叠斥力；大器件/锁定件作锚点；按线长+交叉平衡调参，两块 PCB 综合代价均改善。",
+        files: "layout_algorithms.py",
         accept: "簇内布局无明显远离连接对象的情况，初始 HPWL 优于随机/原始布局。"
       },
       {
@@ -801,17 +801,17 @@ const PHASES = [
         accept: "同一数据集上可运行至少两种优化算法并输出可比较的指标。"
       },
       {
-        id: "t43", title: "步骤 5：合法化：去重叠、板框内、满足约束", status: "todo", priority: "P0",
+        id: "t43", title: "步骤 5：合法化：去重叠、板框内、满足约束", status: "doing", priority: "P0",
         desc: "把优化后的坐标调整为无重叠、在板框内、锁定件不动、满足区域约束的合法布局。",
-        detail: "可用推挤/最小位移/局部搜索合法化；若无法满足约束则给出冲突原因或回退到最近合法解。",
-        files: "placement/legalizer.py",
+        detail: "已在 layout_algorithms.py 实现 _separate_overlaps 合法化：同层重叠推挤、板框夹紧、被板框/锁定件挡住时自动换轴推开；proposal.py 校验器给出冲突报告。",
+        files: "layout_algorithms.py · proposal.py",
         accept: "输出布局通过校验器（无重叠、无越界、约束违反为 0 或有明确报告）。"
       },
       {
-        id: "t44", title: "步骤 6：走线长度 / 交叉 / 拥塞代理评估", status: "todo", priority: "P0",
+        id: "t44", title: "步骤 6：走线长度 / 交叉 / 拥塞代理评估", status: "done", priority: "P0",
         desc: "在真正布线前，用飞线/网格拥塞代理评估布局质量，指导优化方向。",
-        detail: "可计算 HPWL、按网络最小生成树线长、飞线交叉数、区域拥塞热力图；后续可接真实布线器验证。",
-        files: "placement/metrics.py",
+        detail: "已实现 metrics.py：HPWL（全网络/信号网络）、MST 线长、飞线交叉、重叠面积、移动距离、约束违反与综合代价；layout_lab 输出原始 vs 提案对比报告。",
+        files: "metrics.py · layout_lab.py",
         accept: "每个提案输出指标 JSON 与可视化热力图/飞线图。"
       },
       {
@@ -836,17 +836,17 @@ const PHASES = [
     goal: "让每次算法迭代都有量化指标和直观对比，避免「看起来差不多」。",
     tasks: [
       {
-        id: "t47", title: "布局指标面板：HPWL、总线长、交叉、重叠、移动距离、约束违反", status: "todo", priority: "P0",
+        id: "t47", title: "布局指标面板：HPWL、总线长、交叉、重叠、移动距离、约束违反", status: "doing", priority: "P0",
         desc: "为原始布局与每个提案计算统一指标，形成可比较的分数。",
-        detail: "建议指标：HPWL、信号网络总线长、飞线交叉数、元件重叠面积/对数、越界/keepout 违反数、锁定件移动数、总移动距离、约束违反数。",
-        files: "placement/metrics.py · main.py",
+        detail: "CLI 评估报告已输出全部指标并对比原始/提案；界面指标面板尚未实现（进行中）。",
+        files: "metrics.py · layout_lab.py · main.py",
         accept: "指标面板显示原始 vs 提案的对比，数值与图形一致。"
       },
       {
-        id: "t48", title: "布局前后并排 / 叠加 / 热力图对比", status: "todo", priority: "P1",
+        id: "t48", title: "布局前后并排 / 叠加 / 热力图对比", status: "doing", priority: "P1",
         desc: "在界面中对比原始布局与提案布局，支持叠加显示移动轨迹与拥塞热力图。",
-        detail: "可在现有 PCB 渲染器上增加「提案预览」图层：半透明显示目标位置、箭头显示移动方向、红色显示冲突。",
-        files: "main.py · pcb_render.py",
+        detail: "已实现「预览提案」：加载 proposal.json 后在 PCB 画布叠加原位置灰框、目标位置绿框/红色冲突框与移动箭头（proposal.py: draw_proposal_overlay）；并排视图、热力图与线长变化叠加待做。",
+        files: "main.py · proposal.py · pcb_render.py",
         accept: "能切换原始/提案/叠加视图，直观看到元件移动与连线变化。"
       },
       {

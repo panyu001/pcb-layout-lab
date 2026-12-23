@@ -67,6 +67,31 @@ python schematic_grouping.py --json groups.json --md groups.md
 python schematic_grouping.py --schematic Schematic2_1
 ```
 
+## 中间件数据导出与布局算法实验
+
+除了查看界面，项目现在提供面向 Python/AI 算法的中间件层：
+
+```bash
+# 1. 导出统一项目数据集（PCB + 原理图分组 + 默认约束 + BOM/网络表）
+python middleware.py --out project_data.json --pcb PCB2_1 --bom-csv bom.csv --netlist-csv nets.csv
+
+# 2. 在数据集上运行布局算法并校验、评估
+python layout_lab.py --input project_data.json --algorithm force_directed --out proposal.json --report metrics.json
+
+# 3. 也可以直接从嘉立创EDA 实时导出并实验
+python layout_lab.py --pcb PCB2_1 --algorithm noop --out proposal.json --report metrics.json
+
+# 查看内置算法
+python layout_lab.py --list-algorithms
+```
+
+- 数据格式 `jlc-eda-middleware-v1` 包含：PCB 元件/焊盘/网络/板框/走线、原理图图页与分组、分组到 PCB 的簇映射（`pcb_groups`）、默认约束（自动锁定连接器/接插件）。
+- 内置算法：`noop`（零基线）、`jitter`（随机扰动，用于测试校验器）、`greedy_swap`（按 HPWL 交换未锁定器件并保持无重叠/板内）、`force_directed`（信号网络引力 + 原位置回拉 + 同层软间距斥力 + 重叠斥力 + 合法化分离；默认按线长/交叉平衡调参）。
+- 外部算法插件约定：`python your_algo.py --input project_data.json --output proposal.json`，输出 `moves` 列表即可，由 `layout_lab.py` 负责校验与指标对比。
+- 校验器会检查锁定件移动、板框/边距、keepout、左右/区域约束、同层重叠与相对位置；指标包含 HPWL、MST 线长、飞线交叉、重叠面积、移动距离、约束违反与综合代价。
+- 可用 `--constraints constraints.json` 覆盖数据集里的约束（锁定件、左右/区域、keepout、相对位置）；默认会自动锁定连接器/接插件。
+- 界面左侧「项目视图」新增「导出项目数据」按钮，可直接保存当前 PCB 的统一数据包；「预览提案」按钮可加载 `proposal.json`，在 PCB 画布上叠加目标位置（绿框/冲突红框）、移动箭头与原位置灰框，「清除预览」恢复原始显示。
+
 ## 其他数据来源
 
 - **导入 PCB JSON 文件**：支持导入嘉立创EDA 专业版读取结果 JSON；
@@ -113,5 +138,12 @@ MCP 客户端配置示例：
 | `pcb_model.py` | 统一 PCB 数据模型（mm、Y 向下）与飞线计算 |
 | `pcb_render.py` | Pillow 绘制元件、焊盘、走线、网络与命中测试 |
 | `schematic_grouping.py` | 读取原理图图页/网表，按功能分区框与网络连接对元器件分组（可独立运行） |
+| `middleware.py` | 统一项目数据包导出/读取、BOM/网络表 CSV、数据校验（可独立运行） |
+| `constraints.py` | 布局约束模型：锁定件、左右/区域、keepout、相对位置与默认自动锁定规则 |
+| `proposal.py` | 布局提案格式、几何变换与合法性校验器 |
+| `metrics.py` | HPWL、MST 线长、飞线交叉、重叠、约束违反等布局指标 |
+| `layout_algorithms.py` | 算法插件接口与内置基线算法（noop / jitter / force_directed） |
+| `layout_lab.py` | 布局算法实验台 CLI：运行算法、校验提案、输出指标对比报告 |
+| `roadmap.html` | 交互式迭代路线图（9 个阶段 62 项任务，可勾选与筛选） |
 
 > 元件尺寸由焊盘与丝印几何计算得到包围盒（EasyEDA Pro 扩展 API 未直接提供元件包围盒接口）。
