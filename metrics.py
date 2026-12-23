@@ -23,6 +23,30 @@ _POWER_NET_RE = re.compile(
 )
 
 
+DEFAULT_WEIGHTS: dict[str, float] = {
+    "hpwl": 1.0,
+    "wirelength": 1.0,
+    "crossing": 20.0,
+    "overlap": 10.0,
+    "issue": 50.0,
+    "move_distance": 0.0,
+}
+
+
+def normalize_weights(weights: dict[str, Any] | None = None) -> dict[str, float]:
+    """合并用户权重与默认权重，缺失或非法值回退到默认值。"""
+    merged = dict(DEFAULT_WEIGHTS)
+    if not weights:
+        return merged
+    for key, value in weights.items():
+        if key in merged:
+            try:
+                merged[key] = float(value)
+            except (TypeError, ValueError):
+                pass
+    return merged
+
+
 def is_global_net(net: str, fanout: int = 0) -> bool:
     """电源/地等全局网络不参与布局线长与交叉统计。"""
     if not net:
@@ -91,8 +115,10 @@ def compute_metrics(
     proposal: Proposal | dict | None = None,
     constraints: LayoutConstraints | None = None,
     validation=None,
+    weights: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """计算布局指标；proposal 为 None 时评估原始布局。"""
+    weights = normalize_weights(weights)
     constraints = constraints or LayoutConstraints()
     prop = Proposal.from_dict(proposal) if proposal is not None else Proposal()
     validation = validation or validate_proposal(board, prop, constraints)
@@ -144,11 +170,12 @@ def compute_metrics(
                         crossing += 1
 
     weighted_cost = (
-        hpwl_signal
-        + 1.0 * wirelength_signal
-        + 20.0 * crossing
-        + 10.0 * validation.overlap_area
-        + 50.0 * len(validation.issues)
+        weights["hpwl"] * hpwl_signal
+        + weights["wirelength"] * wirelength_signal
+        + weights["crossing"] * crossing
+        + weights["overlap"] * validation.overlap_area
+        + weights["issue"] * len(validation.issues)
+        + weights["move_distance"] * validation.moved_distance
     )
 
     return {
@@ -165,4 +192,5 @@ def compute_metrics(
         "moved_distance_mm": round(validation.moved_distance, 3),
         "constraint_violations": len(validation.issues),
         "weighted_cost": round(weighted_cost, 3),
+        "weights": weights,
     }

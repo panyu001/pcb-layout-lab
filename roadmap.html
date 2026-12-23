@@ -775,8 +775,8 @@ const PHASES = [
       {
         id: "t39", title: "步骤 1：按分组 / 网络生成布局模块簇", status: "doing", priority: "P0",
         desc: "把原理图分组结果映射为 PCB 布局模块簇，形成算法的初始功能块划分。",
-        detail: "原理图分组已完成（55 组 / 277 元件）；但尚未映射到具体 PCB（PCB2_2 109 元件、PCB2_1 167 元件）并处理跨图页/跨板位号映射与未分组件，也未计算簇的尺寸与引脚朝向。",
-        files: "schematic_grouping.py · 新模块 placement/",
+        detail: "原理图分组（55 组 / 277 元件）已通过 middleware.py 按位号重合度映射到 PCB（pcb_groups，含 bbox/center/components/signal_nets）；尚未计算簇尺寸/引脚朝向与簇间连接权重。",
+        files: "schematic_grouping.py · middleware.py",
         accept: "针对选中的 PCB 输出模块簇列表（含元件、簇尺寸、簇间连接权重）。"
       },
       {
@@ -822,10 +822,10 @@ const PHASES = [
         accept: "旋转/引脚交换后线长或交叉指标改善，且不违反约束。"
       },
       {
-        id: "t46", title: "步骤 8：收敛策略、多算法对比与自动选优", status: "todo", priority: "P1",
+        id: "t46", title: "步骤 8：收敛策略、多算法对比与自动选优", status: "doing", priority: "P1",
         desc: "管理多种算法/参数的运行，自动选优并保留人工选择入口。",
-        detail: "按指标加权评分（可配置权重），保留 Pareto 前沿或 Top-N 提案；避免只追求线长忽略可制造性。",
-        files: "placement/optimizers/ · main.py",
+        detail: "已实现 layout_lab.py --compare：多算法同权重运行、校验、按综合代价排序并输出对比 JSON；--weights 支持配置 hpwl/wirelength/crossing/overlap/issue/move_distance 权重；界面内一键选优与 Pareto 前沿待做。",
+        files: "layout_lab.py · metrics.py",
         accept: "可一键运行多算法并给出排名与推荐布局，人工可改选。"
       }
     ]

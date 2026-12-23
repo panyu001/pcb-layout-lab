@@ -26,7 +26,7 @@ from easyeda_client import (
 from middleware import export_project
 from pcb_model import PcbBoard, net_color
 from pcb_render import BG, RenderOptions, Viewport, fit_viewport, render_board
-from constraints import default_constraints
+from constraints import LayoutConstraints, default_constraints, load_constraints
 from proposal import Proposal, draw_proposal_overlay, validate_proposal
 from schematic_grouping import (
     ComponentGroup,
@@ -58,6 +58,9 @@ class PcbViewerApp:
         self.proposal_preview: Proposal | None = None
         self.proposal_invalid: set[str] = set()
         self.proposal_name = ""
+        self.constraints_override: LayoutConstraints | None = None
+        self.constraints_board_uuid = ""
+        self.constraints_source = "默认（自动锁定连接器）"
         self.cli: EasyEDACli | None = None
         self.refresh_task: asyncio.Task | None = None
         self.last_cursor: tuple[float, float] | None = None
@@ -166,6 +169,13 @@ class PcbViewerApp:
         self.btn_clear_preview = ft.OutlinedButton(
             "清除预览", icon=ft.Icons.CLOSE, on_click=self._on_clear_preview, visible=False,
         )
+        self.btn_load_constraints = ft.OutlinedButton(
+            "加载约束", icon=ft.Icons.RULE, on_click=self._on_pick_constraints,
+        )
+        self.btn_save_constraints = ft.OutlinedButton(
+            "保存约束", icon=ft.Icons.SAVE, on_click=self._on_save_constraints,
+        )
+        self.constraints_text = ft.Text("约束：默认（自动锁定连接器）", size=11, color="#8FA4B8", selectable=True)
         self.project_info_text = ft.Text("项目信息：未读取", size=11, color="#8FA4B8", selectable=True)
 
         self.chk_components = ft.Checkbox(label="元件封装", value=True, on_change=self._on_option_change)
@@ -228,6 +238,8 @@ class PcbViewerApp:
                             [self.btn_refresh_schematic, self.btn_export_data, self.btn_preview, self.btn_clear_preview],
                             spacing=8, wrap=True, run_spacing=6,
                         ),
+                        ft.Row([self.btn_load_constraints, self.btn_save_constraints], spacing=8, wrap=True),
+                        self.constraints_text,
                         self.project_info_text,
                     ]),
                     self._card("3. 显示选项", [
@@ -382,7 +394,18 @@ class PcbViewerApp:
             self.btn_clear_preview.visible = False
             self._safe_update(self.btn_clear_preview)
             self._log("已切换 PCB，自动清除旧提案预览")
+        if (
+            self.constraints_override is not None
+            and self.constraints_board_uuid
+            and board.uuid
+            and self.constraints_board_uuid != board.uuid
+        ):
+            self.constraints_override = None
+            self.constraints_board_uuid = ""
+            self.constraints_source = "默认（自动锁定连接器）"
+            self._log("已切换 PCB，约束恢复为默认规则")
         self.board = board
+        self._refresh_constraints_text()
         self.options.selected_component = ""
         self.options.highlight_net = ""
         self.net_filter.value = ""
@@ -529,6 +552,9 @@ class PcbViewerApp:
         self.btn_refresh_schematic.visible = is_sch
         self.btn_preview.visible = not is_sch
         self.btn_clear_preview.visible = (not is_sch) and self.proposal_preview is not None
+        self.btn_load_constraints.visible = not is_sch
+        self.btn_save_constraints.visible = not is_sch
+        self.constraints_text.visible = not is_sch
         self.schematic_canvas.visible = is_sch
         self.canvas_host.content = self.schematic_canvas if is_sch else self.canvas
         self.footer_hint.value = (
@@ -540,6 +566,7 @@ class PcbViewerApp:
         self._update_display_header()
         for c in (self.pcb_selector, self.schematic_page_selector, self.btn_refresh_schematic,
                   self.btn_preview, self.btn_clear_preview,
+                  self.btn_load_constraints, self.btn_save_constraints, self.constraints_text,
                   self.canvas_host, self.footer_hint, self.display_title, self.display_info):
             self._safe_update(c)
 
@@ -590,6 +617,8 @@ class PcbViewerApp:
                 True,
                 False,
             )
+            if self.constraints_override is not None:
+                dataset["constraints"] = self.constraints_override.to_dict()
             payload = json.dumps(dataset, ensure_ascii=False, indent=2).encode("utf-8")
             pcb_name = str((dataset.get("pcb") or {}).get("name") or "project")
             file_name = f"{pcb_name}_data.json".replace("/", "_")
@@ -610,6 +639,88 @@ class PcbViewerApp:
             self._log(f"导出项目数据失败：{exc}")
             self._set_status(f"导出项目数据失败：{exc}", "#FF6B6B")
 
+    def _current_constraints(self) -> LayoutConstraints:
+        if self.constraints_override is not None:
+            return self.constraints_override
+        if self.board is not None:
+            return default_constraints(self.board)
+        return LayoutConstraints()
+
+    def _refresh_constraints_text(self):
+        c = self._current_constraints()
+        self.constraints_text.value = (
+            f"约束：{self.constraints_source} · 锁定 {len(c.locked)} · 区域 {len(c.areas)}"
+            f" · keepout {len(c.keepouts)} · 相对 {len(c.relative)} · 边距 {c.board_margin}mm"
+        )
+        self._safe_update(self.constraints_text)
+
+    def _revalidate_preview(self):
+        if self.proposal_preview is None or self.board is None:
+            return None
+        validation = validate_proposal(self.board, self.proposal_preview, self._current_constraints())
+        invalid: set[str] = set()
+        for issue in validation.issues:
+            if issue.get("designator"):
+                invalid.add(str(issue["designator"]))
+            for des in issue.get("designators") or []:
+                invalid.add(str(des))
+        self.proposal_invalid = invalid
+        return validation
+
+    async def _on_pick_constraints(self, e):
+        if self.board is None:
+            self._set_status("请先加载 PCB 数据，再加载约束文件", "#FFA94D")
+            return
+        files = await self.picker.pick_files(
+            dialog_title="选择布局约束 JSON",
+            allowed_extensions=["json"],
+        )
+        if not files:
+            return
+        try:
+            constraints = load_constraints(files[0].path)
+            self.constraints_override = constraints
+            self.constraints_board_uuid = self.board.uuid or ""
+            self.constraints_source = files[0].name
+            self._refresh_constraints_text()
+            validation = self._revalidate_preview()
+            if validation is not None:
+                self._redraw()
+                status = "校验通过" if validation.ok else f"校验未通过（{len(validation.issues)} 项问题）"
+                self._log(f"已应用约束 {files[0].name}，当前提案{status}")
+                self._set_status(
+                    f"约束已加载，提案{status}", "#69DB7C" if validation.ok else "#FFA94D"
+                )
+            else:
+                self._log(f"已加载约束 {files[0].name}")
+                self._set_status("约束已加载", "#69DB7C")
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"加载约束失败：{exc}")
+            self._set_status(f"加载约束失败：{exc}", "#FF6B6B")
+
+    async def _on_save_constraints(self, e):
+        if self.board is None:
+            self._set_status("请先加载 PCB 数据，再保存约束文件", "#FFA94D")
+            return
+        try:
+            constraints = self._current_constraints()
+            payload = json.dumps(constraints.to_dict(), ensure_ascii=False, indent=2).encode("utf-8")
+            name = f"{self.board.name or 'pcb'}_constraints.json".replace("/", "_")
+            path = await self.picker.save_file(
+                dialog_title="保存布局约束 JSON",
+                file_name=name,
+                allowed_extensions=["json"],
+                src_bytes=payload,
+            )
+            if path:
+                self._log(f"已保存约束：{path}")
+                self._set_status("约束已保存", "#69DB7C")
+            else:
+                self._set_status("已取消保存约束", "#8FA4B8")
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"保存约束失败：{exc}")
+            self._set_status(f"保存约束失败：{exc}", "#FF6B6B")
+
     async def _on_pick_proposal(self, e):
         if self.board is None:
             self._set_status("请先加载 PCB 数据，再预览布局提案", "#FFA94D")
@@ -626,7 +737,7 @@ class PcbViewerApp:
             proposal = Proposal.from_dict(data)
             if proposal.board_uuid and self.board.uuid and proposal.board_uuid != self.board.uuid:
                 self._log("提示：提案的 board_uuid 与当前 PCB 不一致，仍按位号尝试预览")
-            constraints = default_constraints(self.board)
+            constraints = self._current_constraints()
             validation = validate_proposal(self.board, proposal, constraints)
             invalid: set[str] = set()
             for issue in validation.issues:

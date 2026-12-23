@@ -78,6 +78,12 @@ python middleware.py --out project_data.json --pcb PCB2_1 --bom-csv bom.csv --ne
 # 2. 在数据集上运行布局算法并校验、评估
 python layout_lab.py --input project_data.json --algorithm force_directed --out proposal.json --report metrics.json
 
+# 2b. 自定义综合代价权重（可只写要覆盖的项）
+python layout_lab.py --input project_data.json --algorithm force_directed --weights '{"crossing": 30, "move_distance": 0.2}'
+
+# 2c. 多算法对比并按综合代价排序
+python layout_lab.py --input project_data.json --compare --algorithms noop,greedy_swap,force_directed --out-dir ./compare_out --report comparison.json
+
 # 3. 也可以直接从嘉立创EDA 实时导出并实验
 python layout_lab.py --pcb PCB2_1 --algorithm noop --out proposal.json --report metrics.json
 
@@ -90,6 +96,8 @@ python layout_lab.py --list-algorithms
 - 外部算法插件约定：`python your_algo.py --input project_data.json --output proposal.json`，输出 `moves` 列表即可，由 `layout_lab.py` 负责校验与指标对比。
 - 校验器会检查锁定件移动、板框/边距、keepout、左右/区域约束、同层重叠与相对位置；指标包含 HPWL、MST 线长、飞线交叉、重叠面积、移动距离、约束违反与综合代价。
 - 可用 `--constraints constraints.json` 覆盖数据集里的约束（锁定件、左右/区域、keepout、相对位置）；默认会自动锁定连接器/接插件。
+- 界面「加载约束」「保存约束」按钮可加载/导出当前 PCB 的约束 JSON；加载后会立即重新校验已打开的提案预览，并用于项目数据导出。
+- 综合代价默认权重为 `hpwl=1, wirelength=1, crossing=20, overlap=10, issue=50, move_distance=0`，可通过 `--weights` 覆盖。
 - 界面左侧「项目视图」新增「导出项目数据」按钮，可直接保存当前 PCB 的统一数据包；「预览提案」按钮可加载 `proposal.json`，在 PCB 画布上叠加目标位置（绿框/冲突红框）、移动箭头与原位置灰框，「清除预览」恢复原始显示。
 
 ## 其他数据来源

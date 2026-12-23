@@ -20,7 +20,7 @@ from typing import Any
 from constraints import LayoutConstraints, load_constraints
 from easyeda_client import EasyEDACli, EasyEDAError
 from layout_algorithms import list_algorithms, run_algorithm
-from metrics import compute_metrics
+from metrics import compute_metrics, normalize_weights
 from middleware import board_from_dict, export_project, load_dataset
 from proposal import Proposal, validate_proposal
 
@@ -44,17 +44,20 @@ def evaluate_dataset(
     algorithm: str,
     params: dict[str, Any] | None = None,
     timeout: float = 120.0,
+    weights: dict[str, Any] | None = None,
 ) -> tuple[Proposal, dict[str, Any]]:
     board = board_from_dict(dataset.get("pcb") or {})
     constraints = LayoutConstraints.from_dict(dataset.get("constraints"))
+    weights = normalize_weights(weights)
     prop = run_algorithm(algorithm, board, constraints, dataset=dataset, params=params or {}, timeout=timeout)
     validation = validate_proposal(board, prop, constraints)
-    base_metrics = compute_metrics(board, None, constraints)
-    new_metrics = compute_metrics(board, prop, constraints, validation=validation)
+    base_metrics = compute_metrics(board, None, constraints, weights=weights)
+    new_metrics = compute_metrics(board, prop, constraints, validation=validation, weights=weights)
     report = {
         "board": {"name": board.name, "uuid": board.uuid},
         "algorithm": prop.algorithm or algorithm,
         "params": params or {},
+        "weights": weights,
         "validation": validation.to_dict(),
         "issues_by_type": _issues_summary(validation.issues),
         "metrics_original": base_metrics,
@@ -76,6 +79,53 @@ def evaluate_dataset(
     return prop, report
 
 
+def compare_dataset(
+    dataset: dict[str, Any],
+    algorithms: list[str],
+    params: dict[str, Any] | None = None,
+    timeout: float = 120.0,
+    weights: dict[str, Any] | None = None,
+) -> list[tuple[str, Proposal, dict[str, Any]]]:
+    """依次运行多个算法，返回 (算法名, 提案, 报告) 列表。"""
+    results: list[tuple[str, Proposal, dict[str, Any]]] = []
+    for name in algorithms:
+        algo = name.strip()
+        if not algo:
+            continue
+        try:
+            prop, report = evaluate_dataset(
+                dataset, algo, params=params, timeout=timeout, weights=weights
+            )
+            results.append((algo, prop, report))
+        except Exception as exc:  # noqa: BLE001
+            report = {
+                "board": {"name": str((dataset.get("pcb") or {}).get("name") or "")},
+                "algorithm": algo,
+                "params": params or {},
+                "weights": normalize_weights(weights),
+                "error": str(exc),
+            }
+            results.append((algo, Proposal(algorithm=algo), report))
+    return results
+
+
+def format_comparison(rows: list[dict[str, Any]]) -> str:
+    lines = [
+        "多算法对比（按综合代价从低到高）：",
+        f"{'排名':<4} {'算法':<18} {'校验':<8} {'HPWL(mm)':>10} {'MST(mm)':>10} {'交叉':>6} {'综合代价':>10} {'改善%':>8}",
+    ]
+    for idx, row in enumerate(rows, 1):
+        if row.get("error"):
+            lines.append(f"{idx:<4} {row['algorithm']:<18} 运行失败：{row['error']}")
+            continue
+        lines.append(
+            f"{idx:<4} {row['algorithm']:<18} {'通过' if row['validation_ok'] else '未通过':<8} "
+            f"{row['hpwl_signal_mm']:>10.2f} {row['wirelength_signal_mm']:>10.2f} "
+            f"{row['crossings_signal']:>6} {row['weighted_cost']:>10.2f} {row['weighted_cost_pct']:>+8.2f}"
+        )
+    return "\n".join(lines)
+
+
 def format_report(report: dict[str, Any]) -> str:
     m0 = report["metrics_original"]
     m1 = report["metrics_proposal"]
@@ -84,6 +134,7 @@ def format_report(report: dict[str, Any]) -> str:
     lines = [
         f"PCB：{report['board']['name']}",
         f"算法：{report['algorithm']}  参数：{report.get('params') or {}}",
+        f"权重：{report.get('weights') or {}}",
         f"校验：{'通过' if v['ok'] else '未通过'} · 问题 {v['issue_count']} 项"
         + (f"（{report['issues_by_type']}）" if report["issues_by_type"] else ""),
         "",
@@ -116,8 +167,18 @@ def main() -> None:
     parser.add_argument("--algorithm", default="force_directed", help="内置算法名或外部 Python 脚本路径")
     parser.add_argument("--params", default="{}", help='算法参数 JSON，例如 \'{"iterations": 80}\'')
     parser.add_argument("--constraints", default=None, help="外部约束 JSON 文件（覆盖数据集中的 constraints）")
+    parser.add_argument(
+        "--weights", default="{}",
+        help='综合代价权重 JSON，例如 \'{"crossing": 30, "move_distance": 0.5}\'',
+    )
     parser.add_argument("--out", default="proposal.json", help="提案输出路径")
     parser.add_argument("--report", default="metrics.json", help="评估报告输出路径")
+    parser.add_argument("--compare", action="store_true", help="运行多个算法并按综合代价排序")
+    parser.add_argument(
+        "--algorithms", default="noop,greedy_swap,force_directed",
+        help="--compare 时运行的算法列表，逗号分隔",
+    )
+    parser.add_argument("--out-dir", default=".", help="--compare 时各算法提案/报告的输出目录")
     parser.add_argument("--timeout", type=float, default=120.0, help="外部算法超时时间（秒）")
     args = parser.parse_args()
 
@@ -129,6 +190,9 @@ def main() -> None:
         params = json.loads(args.params or "{}")
         if not isinstance(params, dict):
             raise ValueError("--params 必须是 JSON 对象")
+        weights = json.loads(args.weights or "{}")
+        if not isinstance(weights, dict):
+            raise ValueError("--weights 必须是 JSON 对象")
     except Exception as exc:  # noqa: BLE001
         raise SystemExit(f"参数解析失败：{exc}")
 
@@ -157,8 +221,50 @@ def main() -> None:
         except Exception as exc:  # noqa: BLE001
             raise SystemExit(f"读取约束文件失败：{exc}")
 
+    if args.compare:
+        os.makedirs(args.out_dir, exist_ok=True)
+        results = compare_dataset(
+            dataset, args.algorithms.split(","), params=params, timeout=args.timeout, weights=weights
+        )
+        rows: list[dict[str, Any]] = []
+        for name, prop, report in results:
+            safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in name)
+            if not report.get("error"):
+                prop_path = os.path.join(args.out_dir, f"proposal_{safe}.json")
+                rep_path = os.path.join(args.out_dir, f"metrics_{safe}.json")
+                with open(prop_path, "w", encoding="utf-8") as f:
+                    json.dump(prop.to_dict(), f, ensure_ascii=False, indent=2)
+                with open(rep_path, "w", encoding="utf-8") as f:
+                    json.dump(report, f, ensure_ascii=False, indent=2)
+                m = report["metrics_proposal"]
+                rows.append({
+                    "algorithm": name,
+                    "validation_ok": report["validation"]["ok"],
+                    "issue_count": report["validation"]["issue_count"],
+                    "hpwl_signal_mm": m["hpwl_signal_mm"],
+                    "wirelength_signal_mm": m["wirelength_signal_mm"],
+                    "crossings_signal": m["crossings_signal"],
+                    "overlap_area_mm2": m["overlap_area_mm2"],
+                    "weighted_cost": m["weighted_cost"],
+                    "weighted_cost_pct": report["improvement"]["weighted_cost_pct"],
+                    "proposal_path": prop_path,
+                    "report_path": rep_path,
+                })
+            else:
+                rows.append({"algorithm": name, "error": report["error"]})
+        rows.sort(key=lambda r: (r.get("error") is not None, r.get("weighted_cost", float("inf"))))
+        with open(args.report, "w", encoding="utf-8") as f:
+            json.dump({"board": dataset.get("pcb", {}).get("name"), "weights": normalize_weights(weights), "ranking": rows}, f, ensure_ascii=False, indent=2)
+        print(format_comparison(rows))
+        print("")
+        print(f"已保存对比报告：{os.path.abspath(args.report)}")
+        print(f"各算法输出目录：{os.path.abspath(args.out_dir)}")
+        return
+
     try:
-        prop, report = evaluate_dataset(dataset, args.algorithm, params=params, timeout=args.timeout)
+        prop, report = evaluate_dataset(
+            dataset, args.algorithm, params=params, timeout=args.timeout, weights=weights
+        )
     except Exception as exc:  # noqa: BLE001
         raise SystemExit(f"算法运行失败：{exc}")
 
