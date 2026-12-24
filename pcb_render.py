@@ -93,7 +93,7 @@ class RenderResult:
         return best
 
 
-def fit_viewport(board: PcbBoard, width: int, height: int, margin: float = 0.86) -> Viewport:
+def fit_viewport(board: PcbBoard, width: int, height: int, margin: float = 0.80) -> Viewport:
     x0, y0, x1, y1 = board.bounds()
     bw = max(x1 - x0, 1.0)
     bh = max(y1 - y0, 1.0)
@@ -195,6 +195,7 @@ def render_board(
     viewport: Viewport,
     options: RenderOptions | None = None,
     routing: Any | None = None,
+    exclude_components: set[str] | None = None,
 ) -> RenderResult:
     width = max(120, int(width))
     height = max(120, int(height))
@@ -240,7 +241,13 @@ def render_board(
         draw.line(poly + [poly[0]], fill=BOARD_EDGE, width=2, joint="curve")
 
     hl = options.highlight_net
+    exclude = set(exclude_components or ())
+    excluded_nets = {
+        p.net for p in board.pads if p.component in exclude and p.net
+    } if exclude else set()
     edges = ratsnest_edges(board, hl) if options.show_ratsnest else []
+    if excluded_nets:
+        edges = [e for e in edges if e[4] not in excluded_nets]
 
     # 网络飞线（ ratsnest ）
     if options.show_ratsnest:
@@ -282,6 +289,8 @@ def render_board(
     # 模拟走线（仅预览，不写回 EDA）
     if routing is not None and options.show_simulated_routing:
         for route in getattr(routing, "routes", []) or []:
+            if excluded_nets and route.net in excluded_nets:
+                continue
             if not layer_visible(route.layer, side):
                 continue
             pts = [to_s(x, y, width, height) for x, y in route.points]
@@ -313,7 +322,7 @@ def render_board(
     label_font = _font(12, bold=True)
     if options.show_components:
         for comp in board.components:
-            if not layer_visible(comp.layer, side):
+            if comp.designator in exclude or not layer_visible(comp.layer, side):
                 continue
             x0, y0, x1, y1 = comp.bbox
             p0 = to_s(x0, y0, width, height)
@@ -335,7 +344,7 @@ def render_board(
     if options.show_pads:
         pad_font = _font(8)
         for pad in board.pads:
-            if not layer_visible(pad.layer, side):
+            if pad.component in exclude or not layer_visible(pad.layer, side):
                 continue
             sx, sy = to_s(pad.x, pad.y, width, height)
             pw = max(2.0, pad.width * sc)
@@ -357,7 +366,7 @@ def render_board(
     # 位号绘制在最上层，避免被焊盘遮挡
     if options.show_components and options.show_designators:
         for comp in board.components:
-            if not layer_visible(comp.layer, side):
+            if comp.designator in exclude or not layer_visible(comp.layer, side):
                 continue
             x0, y0, x1, y1 = comp.bbox
             p0 = to_s(x0, y0, width, height)
@@ -427,3 +436,92 @@ def render_board(
         png=buf.getvalue(), width=width, height=height,
         viewport=viewport, hit_boxes=hit_boxes, pad_boxes=pad_boxes,
     )
+
+
+def render_component_sprite(
+    board: PcbBoard,
+    designator: str,
+    width: int,
+    height: int,
+    viewport: Viewport,
+    options: RenderOptions | None = None,
+) -> tuple[bytes, float, float, int, int] | None:
+    """把单个元器件（封装、焊盘、位号）渲染成透明精灵图，供拖动时局部移动。"""
+    width = max(120, int(width))
+    height = max(120, int(height))
+    options = options or RenderOptions()
+    comp = next((c for c in board.components if c.designator == designator), None)
+    if comp is None:
+        return None
+    sc = viewport.scale
+    side = normalize_side(options.view_side)
+    mirror = side == "back" and options.mirror_back
+    bx0, _, bx1, _ = board.bounds()
+    mirror_cx = (bx0 + bx1) / 2
+
+    def to_s(x: float, y: float) -> tuple[float, float]:
+        if mirror:
+            x = 2 * mirror_cx - x
+        return viewport.to_screen(x, y, width, height)
+
+    if not layer_visible(comp.layer, side):
+        return None
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    hl = options.highlight_net
+
+    x0, y0, x1, y1 = comp.bbox
+    p0 = to_s(x0, y0)
+    p1 = to_s(x1, y1)
+    rx0, rx1 = sorted((p0[0], p1[0]))
+    ry0, ry1 = sorted((p0[1], p1[1]))
+    draw.rectangle((rx0, ry0, rx1, ry1), fill="#2A3520", outline=SELECTED, width=3)
+    for line in comp.silk:
+        pts = [to_s(x, y) for x, y in line]
+        if len(pts) >= 2:
+            draw.line(pts, fill=SILK, width=1)
+
+    if options.show_pads:
+        pad_font = _font(8)
+        for pad in board.pads:
+            if pad.component != designator or not layer_visible(pad.layer, side):
+                continue
+            sx, sy = to_s(pad.x, pad.y)
+            pw = max(2.0, pad.width * sc)
+            ph = max(2.0, pad.height * sc)
+            if abs(pad.rotation % 180 - 90) < 1e-3:
+                pw, ph = ph, pw
+            color = net_color(pad.net) if (not hl or pad.net == hl) else _dim(COPPER, 0.35)
+            if not pad.net:
+                color = COPPER
+            box = (sx - pw / 2, sy - ph / 2, sx + pw / 2, sy + ph / 2)
+            if pad.shape.upper() in ("ELLIPSE", "OVAL", "CIRCLE"):
+                draw.ellipse(box, fill=color)
+            else:
+                draw.rectangle(box, fill=color)
+            if pw > 26 and ph > 18:
+                draw.text((sx - 3, sy - 5), pad.number, font=pad_font, fill="#0B1016")
+
+    if options.show_components and options.show_designators:
+        label_font = _font(12, bold=True)
+        tx, ty = min(p0[0], p1[0]) + 2, min(p0[1], p1[1]) - 15
+        if ty < 2:
+            ty = min(p0[1], p1[1]) + 2
+        tw = int(draw.textlength(comp.designator, font=label_font)) + 6
+        draw.rectangle((tx, ty, tx + tw, ty + 15), fill="#3A3410")
+        draw.text((tx + 3, ty + 1), comp.designator, font=label_font, fill=SELECTED)
+
+    bbox = img.getbbox()
+    if bbox is None:
+        return None
+    pad_px = 4
+    cx0 = max(0, int(math.floor(bbox[0])) - pad_px)
+    cy0 = max(0, int(math.floor(bbox[1])) - pad_px)
+    cx1 = min(width, int(math.ceil(bbox[2])) + pad_px)
+    cy1 = min(height, int(math.ceil(bbox[3])) + pad_px)
+    if cx1 <= cx0 or cy1 <= cy0:
+        return None
+    crop = img.crop((cx0, cy0, cx1, cy1))
+    buf = io.BytesIO()
+    crop.save(buf, format="PNG")
+    return buf.getvalue(), float(cx0), float(cy0), int(cx1 - cx0), int(cy1 - cy0)

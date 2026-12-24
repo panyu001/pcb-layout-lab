@@ -200,7 +200,7 @@ def update_component_bbox(comp: Component) -> None:
     ys: list[float] = []
     for pad in comp.pads:
         w, h = pad.width, pad.height
-        if abs((pad.rotation or comp.rotation) % 180 - 90) < 1e-3:
+        if abs(pad.rotation % 180 - 90) < 1e-3:
             w, h = h, w
         xs.extend((pad.x - w / 2, pad.x + w / 2))
         ys.extend((pad.y - h / 2, pad.y + h / 2))
@@ -217,6 +217,38 @@ def update_component_bbox(comp: Component) -> None:
     comp.bbox = (x0 - margin, y0 - margin, x1 + margin, y1 + margin)
     comp.width = x1 - x0 + 2 * margin
     comp.height = y1 - y0 + 2 * margin
+
+
+def rotate_component_90(
+    comp: Component,
+    board: PcbBoard | None = None,
+    clockwise: bool = False,
+) -> None:
+    """将元件围绕外框中心原地旋转 90°，同步焊盘、丝印与元件原点。"""
+    x0, y0, x1, y1 = comp.bbox
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+
+    def rot(x: float, y: float) -> tuple[float, float]:
+        dx, dy = x - cx, y - cy
+        if clockwise:
+            return cx - dy, cy + dx
+        return cx + dy, cy - dx
+
+    seen: set[int] = set()
+    pads = list(comp.pads)
+    if board is not None:
+        pads += [p for p in board.pads if p.component == comp.designator]
+    delta = 90.0 if clockwise else -90.0
+    for pad in pads:
+        if id(pad) in seen:
+            continue
+        seen.add(id(pad))
+        pad.x, pad.y = rot(pad.x, pad.y)
+        pad.rotation = (pad.rotation + delta) % 360.0
+    comp.silk = [[rot(x, y) for x, y in line] for line in comp.silk]
+    comp.x, comp.y = rot(comp.x, comp.y)
+    comp.rotation = (comp.rotation + delta) % 360.0
+    update_component_bbox(comp)
 
 
 def ratsnest_edges(board: PcbBoard, net_filter: str = "") -> list[tuple[float, float, float, float, str]]:

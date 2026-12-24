@@ -11,6 +11,7 @@ import asyncio
 from datetime import datetime
 import json
 from pathlib import Path
+import time
 
 import flet as ft
 
@@ -24,8 +25,8 @@ from easyeda_client import (
     read_pro_pcb_cli,
 )
 from middleware import export_project
-from pcb_model import PcbBoard, net_color
-from pcb_render import BG, RenderOptions, Viewport, fit_viewport, render_board
+from pcb_model import PcbBoard, net_color, rotate_component_90, update_component_bbox
+from pcb_render import BG, RenderOptions, Viewport, fit_viewport, render_board, render_component_sprite
 from constraints import LayoutConstraints, default_constraints, load_constraints
 from metrics import compute_metrics
 from proposal import Proposal, draw_proposal_overlay, validate_proposal
@@ -70,6 +71,11 @@ class PcbViewerApp:
         self.current_score: dict | None = None
         self.current_display_png: bytes | None = None
         self.simulated_routing = None
+        self.drag_designator: str | None = None
+        self.drag_start_screen: tuple[float, float] | None = None
+        self.drag_last_screen: tuple[float, float] | None = None
+        self.drag_sprite_origin: tuple[float, float] | None = None
+        self._suppress_tap_until = 0.0
         self.cli: EasyEDACli | None = None
         self.refresh_task: asyncio.Task | None = None
         self.last_cursor: tuple[float, float] | None = None
@@ -321,15 +327,27 @@ class PcbViewerApp:
             icon=ft.Icons.DOWNLOAD, tooltip="导出布局 PNG", on_click=self._on_export,
         )
         self.image = ft.Image(src=_blank_png(), fit=ft.BoxFit.FILL)
+        self.drag_sprite = ft.Image(
+            src=_blank_png(), visible=False, fit=ft.BoxFit.FILL,
+            left=0, top=0, width=1, height=1,
+        )
+        self.canvas_stack = ft.Stack(
+            controls=[self.image, self.drag_sprite],
+            width=self.canvas_w, height=self.canvas_h,
+        )
         self.canvas = ft.Container(
             expand=True,
             bgcolor=BG,
             alignment=ft.Alignment.CENTER,
             on_size_change=self._on_canvas_resize,
             content=ft.GestureDetector(
-                content=self.image,
+                content=self.canvas_stack,
+                drag_interval=16,
                 on_scroll=self._on_scroll,
+                on_pan_start=self._on_pan_start,
                 on_pan_update=self._on_pan,
+                on_pan_end=self._on_pan_end,
+                on_pan_cancel=self._on_pan_end,
                 on_tap=self._on_tap,
                 on_hover=self._on_hover,
                 mouse_cursor=ft.MouseCursor.PRECISE,
@@ -348,7 +366,7 @@ class PcbViewerApp:
             content=self.canvas,
         )
         self.footer_hint = ft.Text(
-            "滚轮缩放 · 拖动平移 · 点击元件/焊盘高亮 · F 适应窗口 · +/- 缩放 · Esc 取消高亮 | 虚线=飞线 实线=走线",
+            "滚轮缩放 · 拖动元件移动（板框固定）· 点击选中后按空格旋转90° · F 适应窗口 · +/- 缩放 · Esc 取消高亮 | 虚线=飞线 实线=走线",
             size=11, color="#6F869C",
         )
         # FilePicker 属于 Service，实例化后自动注册，不能放入 overlay
@@ -623,7 +641,7 @@ class PcbViewerApp:
             "原理图模式：选择图页查看电原理图；左侧「分组」按功能分区框与连线关系归类元器件，"
             "方便 PCB 布局时把相关元器件摆放在一起"
             if is_sch else
-            "滚轮缩放 · 拖动平移 · 点击元件/焊盘高亮 · F 适应窗口 · +/- 缩放 · Esc 取消高亮 | 虚线=飞线 实线=走线"
+            "滚轮缩放 · 拖动元件移动（板框固定）· 点击选中后按空格旋转90° · F 适应窗口 · +/- 缩放 · Esc 取消高亮 | 虚线=飞线 实线=走线"
         )
         self._update_display_header()
         for c in (self.pcb_selector, self.schematic_page_selector, self.btn_refresh_schematic,
@@ -1201,6 +1219,13 @@ class PcbViewerApp:
     def _redraw(self):
         if self.board is None:
             return
+        if self.canvas_stack.width != self.canvas_w or self.canvas_stack.height != self.canvas_h:
+            self.canvas_stack.width = self.canvas_w
+            self.canvas_stack.height = self.canvas_h
+            self._safe_update(self.canvas_stack)
+        if not self.drag_designator and self.drag_sprite.visible:
+            self.drag_sprite.visible = False
+            self._safe_update(self.drag_sprite)
         if (self.options.show_simulated_routing or self.options.show_congestion) and self.simulated_routing is None:
             try:
                 self.simulated_routing = simulate_routing(
@@ -1322,21 +1347,61 @@ class PcbViewerApp:
             self._zoom(1.25)
         elif key == "-":
             self._zoom(0.8)
+        elif key in (" ", "space", "spacebar"):
+            self._rotate_selected_component()
         elif key == "escape":
             self.options.highlight_net = ""
             self.net_filter.value = ""
             self._safe_update(self.net_filter)
             self._redraw()
 
+    def _rotate_selected_component(self):
+        if self.view_mode.value != "pcb" or self.board is None or self.drag_designator:
+            return
+        designator = self.options.selected_component
+        if not designator and self.last_cursor is not None:
+            comp = self.board.hit_component(self.last_cursor[0], self.last_cursor[1])
+            if comp is not None:
+                designator = comp.designator
+                self.options.selected_component = designator
+        comp = next((c for c in self.board.components if c.designator == designator), None)
+        if comp is None:
+            return
+        if self.proposal_preview is not None:
+            self.proposal_preview = None
+            self.proposal_invalid = set()
+            self.proposal_status.value = ""
+            self._safe_update(self.proposal_status)
+        rotate_component_90(comp, self.board, clockwise=False)
+        self.simulated_routing = None
+        self.selection_info.value = (
+            f"已旋转 {comp.designator} ({comp.footprint or comp.name})："
+            f"{comp.rotation:.0f}°（仅本地预览，未写回EDA）"
+        )
+        self._safe_update(self.selection_info)
+        self._log(f"旋转 {comp.designator} 到 {comp.rotation:.0f}°")
+        self._update_score_display()
+        self._build_lists()
+        self._redraw()
+
     def _on_canvas_resize(self, e):
         w = int(e.width or 0) - 2
         h = int(e.height or 0) - 2
         if w < 100 or h < 100 or (w == self.canvas_w and h == self.canvas_h):
             return
-        first = self.render_result is None
+        if self.drag_designator:
+            self.drag_designator = None
+            self.drag_start_screen = None
+            self.drag_last_screen = None
+            self.drag_sprite_origin = None
+            self.drag_sprite.visible = False
+            self._safe_update(self.drag_sprite)
         self.canvas_w, self.canvas_h = w, h
-        if first:
-            self.fit_viewport()
+        self.canvas_stack.width = w
+        self.canvas_stack.height = h
+        self._safe_update(self.canvas_stack)
+        # 板框固定并始终适应画布，窗口最大化时保留四周留白
+        self.fit_viewport()
         self._redraw()
         if self.view_mode.value == "schematic":
             self.schematic_image.width = w
@@ -1344,19 +1409,152 @@ class PcbViewerApp:
             self._safe_update(self.schematic_image)
 
     def _on_scroll(self, e: ft.ScrollEvent):
-        if not e.scroll_delta.y:
+        if self.drag_designator or not e.scroll_delta.y:
             return
         factor = 1.15 if e.scroll_delta.y < 0 else 1 / 1.15
         self._zoom(factor, (e.local_position.x, e.local_position.y))
 
-    def _on_pan(self, e: ft.DragUpdateEvent):
-        if not e.local_delta:
+    def _screen_to_world(self, sx: float, sy: float) -> tuple[float, float]:
+        x, y = self.viewport.to_world(sx, sy, self.canvas_w, self.canvas_h)
+        if (
+            self.board is not None
+            and (self.options.view_side or "all") == "back"
+            and self.options.mirror_back
+        ):
+            bx0, _, bx1, _ = self.board.bounds()
+            x = 2 * ((bx0 + bx1) / 2) - x
+        return x, y
+
+    def _move_component_by(self, designator: str, dx: float, dy: float):
+        if self.board is None or not dx and not dy:
             return
-        self.viewport.cx -= e.local_delta.x / self.viewport.scale
-        self.viewport.cy -= e.local_delta.y / self.viewport.scale
+        comp = next((c for c in self.board.components if c.designator == designator), None)
+        if comp is None:
+            return
+        comp.x += dx
+        comp.y += dy
+        seen: set[int] = set()
+        pads = list(comp.pads) + [p for p in self.board.pads if p.component == designator]
+        for pad in pads:
+            if id(pad) in seen:
+                continue
+            seen.add(id(pad))
+            pad.x += dx
+            pad.y += dy
+        for i, line in enumerate(comp.silk):
+            comp.silk[i] = [(x + dx, y + dy) for x, y in line]
+        update_component_bbox(comp)
+
+    def _on_pan_start(self, e):
+        if self.view_mode.value != "pcb" or self.board is None or self.render_result is None:
+            return
+        pos = getattr(e, "local_position", None)
+        if pos is None:
+            return
+        name = self.render_result.hit_component(pos.x, pos.y)
+        if not name:
+            return
+        comp = next((c for c in self.board.components if c.designator == name), None)
+        if comp is None:
+            return
+        self.options.selected_component = name
+        # 手动拖动后旧的算法提案叠加层失效，避免位置错乱
+        if self.proposal_preview is not None:
+            self.proposal_preview = None
+            self.proposal_invalid = set()
+            self.proposal_status.value = ""
+            self._safe_update(self.proposal_status)
+        self.simulated_routing = None
+        # 拖动开始只渲染一次“不含被拖元件”的静态底图，并把被拖元件渲染成透明精灵
+        try:
+            base = render_board(
+                self.board, self.canvas_w, self.canvas_h, self.viewport, self.options,
+                routing=None, exclude_components={name},
+            )
+            sprite = render_component_sprite(
+                self.board, name, self.canvas_w, self.canvas_h, self.viewport, self.options,
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"拖动渲染失败：{exc}")
+            return
+        if sprite is None:
+            return
+        self.drag_designator = name
+        self.drag_start_screen = (pos.x, pos.y)
+        self.drag_last_screen = (pos.x, pos.y)
+        self.render_result = base
+        self.current_display_png = base.png
+        self.image.src = base.png
+        self.image.width = self.canvas_w
+        self.image.height = self.canvas_h
+        self._safe_update(self.image)
+        png, sx, sy, sw, sh = sprite
+        self.drag_sprite_origin = (sx, sy)
+        self.drag_sprite.src = png
+        self.drag_sprite.left = sx
+        self.drag_sprite.top = sy
+        self.drag_sprite.width = sw
+        self.drag_sprite.height = sh
+        self.drag_sprite.visible = True
+        self._safe_update(self.drag_sprite)
+        self.selection_info.value = f"拖动 {name} 中…"
+        self._safe_update(self.selection_info)
+
+    def _on_pan(self, e: ft.DragUpdateEvent):
+        if not self.drag_designator or self.drag_start_screen is None or self.drag_sprite_origin is None:
+            # 板框固定：不再平移画布
+            return
+        pos = getattr(e, "local_position", None)
+        if pos is None:
+            return
+        self.drag_last_screen = (pos.x, pos.y)
+        dx_px = pos.x - self.drag_start_screen[0]
+        dy_px = pos.y - self.drag_start_screen[1]
+        # 只移动精灵控件，不重绘整张 PCB 图
+        self.drag_sprite.left = self.drag_sprite_origin[0] + dx_px
+        self.drag_sprite.top = self.drag_sprite_origin[1] + dy_px
+        self._safe_update(self.drag_sprite)
+
+    def _on_pan_end(self, e):
+        if not self.drag_designator:
+            return
+        name = self.drag_designator
+        pos = getattr(e, "local_position", None)
+        if pos is not None:
+            self.drag_last_screen = (pos.x, pos.y)
+        start = self.drag_start_screen
+        end = self.drag_last_screen
+        self.drag_designator = None
+        self.drag_start_screen = None
+        self.drag_last_screen = None
+        self.drag_sprite_origin = None
+        self.drag_sprite.visible = False
+        self._safe_update(self.drag_sprite)
+        if start is not None and end is not None and self.board is not None:
+            scale = self.viewport.scale or 1.0
+            dx = (end[0] - start[0]) / scale
+            dy = (end[1] - start[1]) / scale
+            if (self.options.view_side or "all") == "back" and self.options.mirror_back:
+                dx = -dx
+            if abs(dx) > 1e-9 or abs(dy) > 1e-9:
+                self._move_component_by(name, dx, dy)
+        self._suppress_tap_until = time.time() + 0.25
+        if self.board is not None:
+            comp = next((c for c in self.board.components if c.designator == name), None)
+            if comp is not None:
+                self.selection_info.value = (
+                    f"已移动 {comp.designator} ({comp.footprint or comp.name})："
+                    f"X={comp.x:.2f}, Y={comp.y:.2f} mm（仅本地预览，未写回EDA）"
+                )
+                self._safe_update(self.selection_info)
+                self._log(f"手动移动 {name} 到 X={comp.x:.2f}, Y={comp.y:.2f} mm")
+        self._update_score_display()
+        self._build_lists()
         self._redraw()
 
     def _on_tap(self, e: ft.TapEvent):
+        if self.drag_designator or time.time() < self._suppress_tap_until:
+            return
         if self.render_result is None:
             return
         sx, sy = e.local_position.x, e.local_position.y
@@ -1371,9 +1569,7 @@ class PcbViewerApp:
     def _on_hover(self, e: ft.PointerEvent):
         if self.render_result is None:
             return
-        x, y = self.render_result.viewport.to_world(
-            e.local_position.x, e.local_position.y, self.canvas_w, self.canvas_h
-        )
+        x, y = self._screen_to_world(e.local_position.x, e.local_position.y)
         pos = (round(x, 1), round(y, 1))
         if pos == self.last_cursor:
             return
