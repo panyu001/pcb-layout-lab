@@ -113,6 +113,7 @@ class PcbViewerApp:
 
         # 左侧控件
         self.mode = ft.Dropdown(
+            width=300,
             label="数据来源",
             value="cli",
             color="#E6F4FA",
@@ -128,6 +129,7 @@ class PcbViewerApp:
         self.btn_read = ft.Button("读取当前 PCB", icon=ft.Icons.REFRESH, on_click=self._on_read)
         self.btn_file = ft.OutlinedButton("选择 JSON 文件", icon=ft.Icons.FOLDER_OPEN, on_click=self._on_pick_file, visible=False)
         self.cli_path = ft.TextField(
+            width=300,
             label="CLI 路径（可留空自动探测）", value="", color="#E6F4FA", dense=True, visible=False,
             hint_text=r"C:\Program Files\lceda-pro\lceda-pro.exe",
         )
@@ -136,6 +138,7 @@ class PcbViewerApp:
             options=[], on_select=self._on_cli_session,
         )
         self.backup_selector = ft.Dropdown(
+            width=300,
             label="本地备份项目", value="", color="#E6F4FA", dense=True, visible=False,
             options=[], on_select=self._on_backup_select,
         )
@@ -146,6 +149,7 @@ class PcbViewerApp:
             size=11, color="#8FA4B8", selectable=True,
         )
         self.view_mode = ft.Dropdown(
+            width=300,
             label="显示内容",
             value="pcb",
             color="#E6F4FA",
@@ -156,6 +160,7 @@ class PcbViewerApp:
             on_select=self._on_view_mode_change,
         )
         self.pcb_selector = ft.Dropdown(
+            width=300,
             label="PCB 文档",
             value="",
             color="#E6F4FA",
@@ -164,6 +169,7 @@ class PcbViewerApp:
             on_select=self._on_pcb_change,
         )
         self.schematic_page_selector = ft.Dropdown(
+            width=300,
             label="原理图图页",
             value="",
             color="#E6F4FA",
@@ -204,6 +210,7 @@ class PcbViewerApp:
         self.chk_congestion = ft.Checkbox(label="拥塞热力图", value=False, on_change=self._on_option_change)
         self.chk_auto_refresh = ft.Checkbox(label="自动刷新(3s)", value=False, on_change=self._on_auto_refresh)
         self.net_filter = ft.Dropdown(
+            width=300,
             label="高亮网络",
             value="",
             color="#E6F4FA",
@@ -211,6 +218,7 @@ class PcbViewerApp:
             on_select=self._on_net_filter,
         )
         self.side_selector = ft.Dropdown(
+            width=300,
             label="显示面",
             value="all",
             color="#E6F4FA",
@@ -231,6 +239,7 @@ class PcbViewerApp:
         self.zoom_text = ft.Text("100%", size=11, color="#8FA4B8")
 
         self.search = ft.TextField(
+            width=300,
             label="筛选位号 / 封装 / 分组", color="#E6F4FA", dense=True, on_change=lambda e: self._on_search_change(),
         )
         self.component_list = ft.Column(scroll=ft.ScrollMode.ADAPTIVE, spacing=2)
@@ -243,6 +252,7 @@ class PcbViewerApp:
         self.log_text = ft.Text("", size=10, color="#7E93A8", selectable=True, font_family="Consolas")
         # 版本历史与评分
         self.version_note = ft.TextField(
+            width=300,
             label="版本备注（可选）", color="#E6F4FA", dense=True,
         )
         self.btn_save_version = ft.Button(
@@ -254,66 +264,139 @@ class PcbViewerApp:
         self.version_info = ft.Text("版本：--", size=11, color="#8FA4B8", selectable=True)
         self.score_text = ft.Text("评分：--", size=11, color="#8FA4B8", selectable=True)
 
+        # ---------------- 顶栏 ----------------
+        header = ft.Container(
+            height=52,
+            bgcolor="#101821",
+            padding=ft.Padding(left=16, right=16, top=12, bottom=10),
+            border=ft.Border(bottom=ft.BorderSide(1, "#1E2A36")),
+            content=ft.Row(
+                [
+                    ft.Text("嘉立创EDA PCB 布局工作台", size=16, weight=ft.FontWeight.BOLD, color="#E6F4F1"),
+                    ft.Container(expand=True),
+                    self.status,
+                ],
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
+
+        # ---------------- 左栏：功能列表 ----------------
+        self.proposal_status = ft.Text("", size=11, color="#8FA4B8", selectable=True)
+        self.functions = [
+            ("connect", "连接并显示", ft.Icons.LINK),
+            ("display", "显示与图层", ft.Icons.VISIBILITY),
+            ("browse", "元件 / 网络 / 分组", ft.Icons.FORMAT_LIST_BULLETED),
+            ("constraint", "约束与提案", ft.Icons.RULE),
+            ("history", "版本与评分", ft.Icons.INSIGHTS),
+        ]
+        self.nav_items = {}
+        nav_controls = []
+        for key, label, icon in self.functions:
+            item = ft.Container(
+                padding=ft.Padding(left=12, right=10, top=9, bottom=9),
+                border_radius=8,
+                bgcolor="#141B24",
+                on_click=lambda e, k=key: self._on_function_select(k),
+                content=ft.Row(
+                    [ft.Icon(icon, size=16, color="#7EE2B8"), ft.Text(label, size=12, color="#C7D6E3")],
+                    spacing=9,
+                ),
+            )
+            self.nav_items[key] = item
+            nav_controls.append(item)
+
         left = ft.Container(
-            width=370,
-            bgcolor="#141B24",
-            padding=14,
+            width=228,
+            bgcolor="#0F151D",
+            padding=ft.Padding(left=10, right=10, top=14, bottom=10),
+            border=ft.Border(right=ft.BorderSide(1, "#1E2A36")),
             content=ft.Column(
-                scroll=ft.ScrollMode.ADAPTIVE,
-                spacing=12,
+                spacing=6,
                 controls=[
-                    ft.Text("嘉立创EDA PCB 布局查看器", size=19, weight=ft.FontWeight.BOLD, color="#E6F4F1"),
-                    self._card("1. 连接嘉立创EDA", [
-                        self.mode,
-                        ft.Row([self.btn_connect, self.btn_read], spacing=8),
-                        self.btn_file,
-                        self.cli_path,
-                        self.cli_session,
-                        self.btn_doctor,
-                        self.backup_selector,
-                        self.status,
-                        self.hint,
-                    ]),
-                    self._card("2. 项目视图", [
-                        self.view_mode,
-                        self.pcb_selector,
-                        self.schematic_page_selector,
-                        ft.Row(
-                            [self.btn_refresh_schematic, self.btn_export_data, self.btn_preview, self.btn_clear_preview],
-                            spacing=8, wrap=True, run_spacing=6,
-                        ),
-                        ft.Row([self.btn_load_constraints, self.btn_save_constraints], spacing=8, wrap=True),
-                        self.constraints_text,
-                        self.project_info_text,
-                    ]),
-                    self._card("3. 显示选项", [
-                        ft.Row(
-                            wrap=True, spacing=4, run_spacing=2,
-                            controls=[
-                                self.chk_components, self.chk_pads, self.chk_tracks,
-                                self.chk_ratsnest, self.chk_designators, self.chk_net_names,
-                                self.chk_grid, self.chk_sim_routing, self.chk_congestion,
-                                self.chk_auto_refresh,
-                            ],
-                        ),
-                        ft.Row([self.side_selector, self.chk_mirror_back], spacing=8),
-                        self.net_filter,
-                        ft.Row([self.btn_fit, self.btn_zoom_out, self.btn_zoom_in, self.zoom_text],
-                               alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-                    ]),
-                    self._card("4. 元件 / 网络 / 分组", [
-                        self.search,
-                        ft.Row([self.tab_components, self.tab_nets, self.tab_groups], spacing=4),
-                        self.list_container,
-                    ]),
-                    self._card("5. 版本历史与评分", [
-                        self.score_text,
-                        self.version_note,
-                        ft.Row([self.btn_save_version, self.btn_refresh_versions], spacing=8, wrap=True),
-                        self.version_container,
-                        self.version_info,
-                    ]),
-                    self._card("日志", [self.log_text]),
+                    ft.Text("功能", size=11, color="#6F869C", weight=ft.FontWeight.W_600),
+                    *nav_controls,
+                ],
+            ),
+        )
+
+        # ---------------- 右栏：属性 / 参数 ----------------
+        self.prop_title = ft.Text("连接并显示", size=12, weight=ft.FontWeight.W_600, color="#7EE2B8")
+        self.prop_pages = {
+            "connect": self._card("连接并显示", [
+                self.mode,
+                ft.Row([self.btn_connect, self.btn_read], spacing=8),
+                self.btn_file,
+                self.cli_path,
+                self.cli_session,
+                self.btn_doctor,
+                self.backup_selector,
+                self.hint,
+                self.view_mode,
+                self.pcb_selector,
+                self.schematic_page_selector,
+                self.btn_refresh_schematic,
+                self.project_info_text,
+            ]),
+            "display": self._card("显示与图层", [
+                ft.Column(
+                    spacing=0,
+                    controls=[
+                        ft.Row([self.chk_components, self.chk_pads], spacing=0),
+                        ft.Row([self.chk_tracks, self.chk_ratsnest], spacing=0),
+                        ft.Row([self.chk_designators, self.chk_net_names], spacing=0),
+                        ft.Row([self.chk_grid, self.chk_sim_routing], spacing=0),
+                        ft.Row([self.chk_congestion, self.chk_auto_refresh], spacing=0),
+                    ],
+                ),
+                self.side_selector,
+                self.chk_mirror_back,
+                self.net_filter,
+                ft.Row([self.btn_fit, self.btn_zoom_out, self.btn_zoom_in, self.zoom_text],
+                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+            ]),
+            "browse": self._card("元件 / 网络 / 分组", [
+                self.search,
+                ft.Row([self.tab_components, self.tab_nets, self.tab_groups], spacing=4),
+                self.list_container,
+            ]),
+            "constraint": self._card("约束与提案", [
+                ft.Row([self.btn_export_data, self.btn_preview, self.btn_clear_preview],
+                       spacing=8, wrap=True, run_spacing=6),
+                ft.Row([self.btn_load_constraints, self.btn_save_constraints], spacing=8, wrap=True),
+                self.constraints_text,
+                self.proposal_status,
+            ]),
+            "history": self._card("版本与评分", [
+                self.score_text,
+                self.version_note,
+                ft.Row([self.btn_save_version, self.btn_refresh_versions], spacing=8, wrap=True),
+                self.version_container,
+                self.version_info,
+            ]),
+        }
+        for key, prop_page in self.prop_pages.items():
+            prop_page.visible = key == "connect"
+        self.active_function = "connect"
+        self.prop_column = ft.Column(
+            scroll=ft.ScrollMode.ADAPTIVE, spacing=10, controls=list(self.prop_pages.values()),
+        )
+        props = ft.Container(
+            width=352,
+            bgcolor="#0F151D",
+            padding=ft.Padding(left=10, right=10, top=14, bottom=10),
+            border=ft.Border(left=ft.BorderSide(1, "#1E2A36")),
+            content=ft.Column(
+                spacing=10,
+                controls=[
+                    ft.Row(
+                        [
+                            ft.Text("属性 / 参数", size=11, color="#6F869C", weight=ft.FontWeight.W_600),
+                            ft.Container(expand=True),
+                            self.prop_title,
+                        ],
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    self.prop_column,
                 ],
             ),
         )
@@ -372,7 +455,7 @@ class PcbViewerApp:
         # FilePicker 属于 Service，实例化后自动注册，不能放入 overlay
         self.picker = ft.FilePicker()
 
-        right = ft.Container(
+        center = ft.Container(
             expand=True,
             bgcolor=BG,
             padding=10,
@@ -393,8 +476,43 @@ class PcbViewerApp:
             ),
         )
 
-        self._apply_mode_ui(self.mode.value or "cli")
-        page.add(ft.Row(expand=True, spacing=0, controls=[left, right]))
+        # ---------------- 底部：时间线 / 日志 ----------------
+        self.log_body = ft.Container(self.log_text, height=84, padding=ft.Padding(left=12, right=12, bottom=8))
+        self.log_toggle = ft.TextButton("隐藏日志", on_click=self._toggle_log)
+        self.log_panel = ft.Container(
+            height=126,
+            bgcolor="#0F151D",
+            border=ft.Border(top=ft.BorderSide(1, "#1E2A36")),
+            content=ft.Column(
+                spacing=0,
+                controls=[
+                    ft.Row(
+                        [
+                            ft.Text("时间线 / 日志", size=11, color="#6F869C", weight=ft.FontWeight.W_600),
+                            ft.Container(expand=True),
+                            self.log_toggle,
+                        ],
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=8,
+                    ),
+                    self.log_body,
+                ],
+            ),
+        )
+
+        page.add(
+            ft.Column(
+                expand=True,
+                spacing=0,
+                controls=[
+                    header,
+                    ft.Row(expand=True, spacing=0, controls=[left, center, props]),
+                    self.log_panel,
+                ],
+            )
+        )
+        # 默认进入第一个功能：连接并显示
+        self._on_function_select("connect")
 
     @staticmethod
     def _border(color: str, width: int = 1) -> ft.Border:
@@ -409,6 +527,40 @@ class PcbViewerApp:
             padding=12,
             content=ft.Column(spacing=8, controls=[ft.Text(title, size=13, weight=ft.FontWeight.W_600, color="#7EE2B8"), *controls]),
         )
+
+    # ------------------------------------------------------------------ #
+    # 多面板工作区：功能切换
+    # ------------------------------------------------------------------ #
+
+    def _refresh_nav(self):
+        labels = {key: label for key, label, _ in self.functions}
+        for key, item in self.nav_items.items():
+            active = key == self.active_function
+            item.bgcolor = "#1F2E3D" if active else "#141B24"
+            item.border = ft.Border(left=ft.BorderSide(3, "#3DD68C")) if active else None
+            for ctrl in item.content.controls:
+                if isinstance(ctrl, ft.Text):
+                    ctrl.color = "#EAF6F2" if active else "#C7D6E3"
+                    ctrl.weight = ft.FontWeight.W_600 if active else ft.FontWeight.NORMAL
+                elif isinstance(ctrl, ft.Icon):
+                    ctrl.color = "#3DD68C" if active else "#5E7A8C"
+            self._safe_update(item)
+        self.prop_title.value = labels.get(self.active_function, "")
+        self._safe_update(self.prop_title)
+
+    def _on_function_select(self, key: str):
+        self.active_function = key
+        for page_key, page in self.prop_pages.items():
+            page.visible = page_key == key
+        self._safe_update(self.prop_column)
+        self._refresh_nav()
+
+    def _toggle_log(self, e=None):
+        show = not self.log_body.visible
+        self.log_body.visible = show
+        self.log_panel.height = 126 if show else 42
+        self.log_toggle.content = "隐藏日志" if show else "显示日志"
+        self._safe_update(self.log_panel)
 
     # ------------------------------------------------------------------ #
     # 数据加载与绘制
